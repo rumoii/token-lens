@@ -336,6 +336,113 @@ impl TimingFileRevisions {
     }
 }
 
+fn version_too_new(current: i64) -> Error {
+    let code = crate::startup_error::StartupCode::LedgerTooNew.as_str();
+    Error(format!(
+        "{code}:{current}:{LEDGER_VERSION}: 账本结构版本 {current} 高于本程序支持的 {LEDGER_VERSION}，拒绝以旧版本写入"
+    ))
+}
+
+fn migrate_to_v5(transaction: &Transaction<'_>, current: i64) -> Result<()> {
+    // ECMAScript template literals normalize source CRLF to LF.
+    transaction.execute_batch(&include_str!("schema.sql").replace("\r\n", "\n"))?;
+    for (version, table, name, kind) in [
+        (2, "usage_records", "cache_write_5m_tokens", "INTEGER"),
+        (2, "usage_records", "cache_write_1h_tokens", "INTEGER"),
+        (3, "usage_records", "ended_at", "TEXT"),
+        (4, "usage_records", "source_file", "TEXT"),
+        (4, "usage_records", "parser_rev", "INTEGER"),
+        (4, "ingest_runs", "counts", "TEXT"),
+        (5, "usage_records", "provider", "TEXT"),
+    ] {
+        if current < version
+            && !rows(transaction, &format!("PRAGMA table_info({table})"), &[])?
+                .iter()
+                .any(|r| r["name"] == name)
+        {
+            transaction.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind}"))?;
+        }
+    }
+    transaction.execute_batch(
+        "CREATE INDEX IF NOT EXISTS idx_usage_file ON usage_records(source_file, active);",
+    )?;
+    Ok(())
+}
+
+fn backup_schema(path: &Path, version: i64, clock: &Clock) -> Result<()> {
+    if path == Path::new(":memory:") {
+        return Ok(());
+    }
+    // VACUUM needs its own connection. The migration transaction holds the writer lock.
+    let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let mut snapshot =
+        tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?.into_temp_path();
+    let destination = snapshot
+        .to_str()
+        .ok_or_else(|| Error("账本备份路径无法表示为 UTF-8".into()))?;
+    reader.execute("VACUUM INTO ?", [destination])?;
+    let date = clock.iso();
+    let millis = clock.millis();
+    let mut suffix = 0u64;
+    loop {
+        let backup = path.with_file_name(format!(
+            "ledger-v{version}-{}-{millis}-{suffix}.db",
+            &date[..10]
+        ));
+        match snapshot.persist_noclobber(backup) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.error.kind() == std::io::ErrorKind::AlreadyExists => snapshot = e.path,
+            Err(e) => return Err(e.error.into()),
+        }
+        suffix += 1;
+    }
+}
+
+fn migrate(db: &Connection, path: &Path, clock: &Clock) -> Result<()> {
+    loop {
+        let tx = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
+        let version = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let next = match version {
+            LEDGER_VERSION => return Ok(()),
+            0 => {
+                migrate_to_v5(&tx, version)?;
+                tx.execute_batch(include_str!("timings.sql"))?;
+                tx.execute_batch(ingest_cache::SCHEMA)?;
+                7
+            }
+            ..5 => {
+                migrate_to_v5(&tx, version)?;
+                5
+            }
+            5 => {
+                backup_schema(path, 5, clock)?;
+                tx.execute_batch(include_str!("timings.sql"))?;
+                6
+            }
+            6 => {
+                ingest_cache::migrate(&tx, path, clock)?;
+                7
+            }
+            _ => return Err(version_too_new(version)),
+        };
+        tx.pragma_update(None, "user_version", next)?;
+        tx.commit()?;
+        if path != Path::new(":memory:") {
+            let log =
+                crate::diagnostics::RuntimeLog::new(path.parent().unwrap_or(Path::new(".")), None);
+            if version < 5 {
+                log.write("INFO", "ledger", &format!("migration schema={version}->5"));
+            }
+            if next == 7 {
+                log.write("INFO", "ledger", "migration schema=6->7");
+            }
+        }
+        if next == LEDGER_VERSION {
+            return Ok(());
+        }
+    }
+}
+
 impl Ledger {
     pub(crate) fn open_read_only(
         path: &Path,
@@ -391,67 +498,14 @@ impl Ledger {
         let current: i64 = db
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .map_err(classify)?;
+        #[cfg(test)]
+        super::timing_tests::after_open_version_read(current);
         if current > LEDGER_VERSION {
-            let code = crate::startup_error::StartupCode::LedgerTooNew.as_str();
-            return Err(Error(format!(
-                "{code}:{current}:{LEDGER_VERSION}: 账本结构版本 {current} 高于本程序支持的 {LEDGER_VERSION}，拒绝以旧版本写入"
-            )));
+            return Err(version_too_new(current));
         }
         db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;").map_err(classify)?;
-        if current < 5 {
-            let transaction = db.unchecked_transaction()?;
-            // ECMAScript template literals normalize source CRLF to LF.
-            transaction.execute_batch(&include_str!("schema.sql").replace("\r\n", "\n"))?;
-            for (version, table, name, kind) in [
-                (2, "usage_records", "cache_write_5m_tokens", "INTEGER"),
-                (2, "usage_records", "cache_write_1h_tokens", "INTEGER"),
-                (3, "usage_records", "ended_at", "TEXT"),
-                (4, "usage_records", "source_file", "TEXT"),
-                (4, "usage_records", "parser_rev", "INTEGER"),
-                (4, "ingest_runs", "counts", "TEXT"),
-                (5, "usage_records", "provider", "TEXT"),
-            ] {
-                if current < version
-                    && !rows(&transaction, &format!("PRAGMA table_info({table})"), &[])?
-                        .iter()
-                        .any(|r| r["name"] == name)
-                {
-                    transaction
-                        .execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {name} {kind}"))?;
-                }
-            }
-            transaction.execute_batch("CREATE INDEX IF NOT EXISTS idx_usage_file ON usage_records(source_file, active); PRAGMA user_version=5;")?;
-            transaction.commit()?;
-            if path != Path::new(":memory:") {
-                crate::diagnostics::RuntimeLog::new(path.parent().unwrap_or(Path::new(".")), None)
-                    .write("INFO", "ledger", &format!("migration schema={current}->5"));
-            }
-        }
-        if current < 6 {
-            if current > 0 && path != Path::new(":memory:") {
-                // VACUUM INTO includes committed WAL content; never copy the live main file.
-                let date = clock.iso();
-                let mut suffix = 0;
-                let backup = loop {
-                    let backup = path.with_file_name(format!(
-                        "ledger-v5-{}-{}-{suffix}.db",
-                        &date[..10],
-                        clock.millis()
-                    ));
-                    if !backup.exists() {
-                        break backup;
-                    }
-                    suffix += 1;
-                };
-                db.execute("VACUUM INTO ?", [backup.to_string_lossy().as_ref()])?;
-            }
-            let transaction = db.unchecked_transaction()?;
-            transaction.execute_batch(include_str!("timings.sql"))?;
-            transaction.execute_batch("PRAGMA user_version=6;")?;
-            transaction.commit()?;
-        }
         if current < LEDGER_VERSION {
-            ingest_cache::migrate(&db, path, &clock, current > 0)?;
+            migrate(&db, path, &clock)?;
         }
         Ok(Self::from_connection(db, clock, path))
     }

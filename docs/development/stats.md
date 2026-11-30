@@ -134,7 +134,7 @@ D3 的 Node 对拍基线仍为 v5。桌面版增加独立的 `usage_timings`，�
 
 跨文件副本先按现有 settle 规则选定 usage 的归属，计时随同被保留的记录写入；不能用副本的计时补齐原件。计时按整组保留或替换，不逐指标拼接：本次用量新增或 content_hash 改变并原地更新时，计时整组换成本次解析结果，缺少 timing 对象则删除旧计时，不能沿用与当前用量不匹配的窗口和输出分子；只有本次用量 content_hash 与原来相同，才适用以下保留规则：source_file 和 TIMING_REV 都相同时，旧组 status=completed 就整组保留，不论新组是否缺值或为超集，避免日志裁剪缩短已完成窗口；只有旧组不是 completed，且新组为旧计时已知指标的超集（旧的每个非 NULL 时长（ttft_ms、generation_ms、duration_ms）在新值中也非 NULL）时，才整组替换，支持 ZCode 从 partial 增长到 completed；否则整组保留。status、timing_output_tokens、三个 method 和 scope 随整组决定，不从另一组补齐；选择后再计算 timing_hash，重复采集不反复更新。source_file 或 TIMING_REV 变化时整组替换，包括撤销，不能继承旧归属文件的计时；文件成功重解析后，新 TIMING_REV 不再产出的旧计时会清除，即使空产出保护仍保留历史用量。文件没有被发现或读取失败不清除计时。TIMING_REV 是文件缓存指纹的一部分（见下文 E5），版本改变的来源会重新解析全部文件，无需额外触发；只清除旧计时，不停用用量，用量因自身版本升级或 replaces 停用时仍删除其计时。
 
-**v6 迁移与回退**：先沿用原流程把 v1–v4 升到 v5；已有磁盘账本在升 v6 前用 `VACUUM INTO` 生成一致的 v5 备份，包含已提交 WAL 内容，不能直接复制在线主文件。文件名为 `ledger-v5-YYYY-MM-DD-<毫秒时间>-<序号>.db`，位于账本所在数据目录，已有文件不覆盖；备份失败不创建 v6 表。新建空账本和内存测试库不需要旧库备份。随后在事务里建表并设置 user_version=6。旧版桌面应用拒绝打开 v6；恢复 v5 备份的步骤见 app/README.md。Node 回退目录 `~/.token-lens` 不受影响。
+**v6 迁移与回退**：`Ledger::open` 初读到当前版本时直接打开；需升级时，每一步都先取得 `BEGIN IMMEDIATE` 写锁，再按锁内读到的 `user_version` 决定操作。另一连接已经升级到 v7 时直接结束，高于支持版本时拒绝写入。v1–v4 先升级并提交到 v5，最早的自动备份是 v5。锁内读到 v5 时，由独立只读连接用 `VACUUM INTO` 保存已提交状态（含 WAL），成功后发布到同目录的 `ledger-v5-YYYY-MM-DD-<毫秒时间>-<序号>.db`，同名顺延。随后在持锁事务中创建计时表并提交版本 6。新建账本在一个事务内建到 v7；新库和内存库都不产生磁盘备份。
 
 ### E5：同步分段计时与文件缓存（桌面 schema v7）
 
@@ -167,7 +167,7 @@ SQLite 来源（hermes、cursor 数据库、opencode、kilo、goose、zed、copi
 
 **同步结果**：`parsedFiles` 是交给适配器解析的文件数（含 SQLite 和读取失败项），`cachedFiles` 是本轮处理的来源里沿用缓存的文件数，`skippedFiles` 是整源跳过的文件数，`fileCount` 是发现的文件总数。整源跳过的文件不计入用量计数。完成 settle 后跳过写事务的文件，其记录照常计入 `attempted` 和 `unchanged`。仅在 `sync phases` 里记录实际交给写入器的 `writeRecords`、已提交的文件事务数 `writeTransactions`、省掉的文件事务数 `writeSkippedFiles` 和判断耗时 `writeSkipCheckNs`。Node golden 用 `reread` 运行。增量同步对照器用两份独立账本比较普通同步与 `no_cache` 的用量和计时全列及汇总。
 
-**v7 迁移与回退**：已有磁盘账本升 v7 前，用单独的只读连接 `VACUUM INTO` 生成一致的 v6 备份 `ledger-v6-YYYY-MM-DD-<毫秒时间>-<序号>.db`（同目录，不覆盖已有文件），再在一个事务里建上述四张表并设 user_version=7，提交后写一行 `migration schema=6->7`。v6 的桌面程序拒绝打开 v7；恢复方法与 v5 备份相同，见 app/README.md。升级后第一轮同步全部未命中，等同一次完整读取。
+**v7 迁移与回退**：锁内读到 v6 时，先检查上述四张缓存表的名称。任一名称已存在即返回 `ledger_corrupt`，错误详情指出冲突对象；重复打开也不会生成备份或修改版本。正常 v6 按与 v5 相同的方式保存 `ledger-v6-YYYY-MM-DD-<毫秒时间>-<序号>.db`，再在本事务中创建四张表、提交版本 7，并记录 `migration schema=6->7`。任一步备份失败都保留该步开始时的版本，排除故障后重开可继续迁移。升级后的首次同步完整读取。旧版回退及错版账本恢复见 [桌面应用恢复说明](../../app/README.md#运行与回退)。
 
 统计代码放在 `app/rust/src/stats/`，和新闻代码互不依赖：
 

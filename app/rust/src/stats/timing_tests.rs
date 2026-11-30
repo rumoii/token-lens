@@ -267,6 +267,256 @@ fn record(id: &str, ttft: i64, output: i64, duration: i64) -> Value {
 fn ledger() -> Ledger {
     Ledger::open(Path::new(":memory:"), Clock::Fixed(1768478400000)).unwrap()
 }
+
+type VersionReadHook = Box<dyn FnOnce(i64)>;
+thread_local! {
+    static VERSION_READ_HOOK: std::cell::Cell<Option<VersionReadHook>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn after_open_version_read(version: i64) {
+    if let Some(hook) = VERSION_READ_HOOK.take() {
+        hook(version);
+    }
+}
+
+fn migration_fixture(file: &Path, version: i64) -> Connection {
+    let db = Connection::open(file).unwrap();
+    db.execute_batch(include_str!("ledger/schema.sql")).unwrap();
+    db.execute_batch("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0;")
+        .unwrap();
+    if version == 6 {
+        db.execute_batch(include_str!("ledger/timings.sql"))
+            .unwrap();
+    }
+    db.pragma_update(None, "user_version", version).unwrap();
+    db.execute_batch(
+        "INSERT INTO usage_records(record_key,content_hash,source,kind,observed_at,input_tokens)
+        VALUES ('old','hash','kimi','event','2026-01-15',100)",
+    )
+    .unwrap();
+    db
+}
+
+fn schema_version(db: &Connection) -> i64 {
+    db.pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap()
+}
+
+fn assert_migration_snapshot(file: &Path, version: i64) {
+    let db = Connection::open_with_flags(file, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert_eq!(schema_version(&db), version);
+    assert_eq!(
+        rows(&db, "PRAGMA integrity_check", &[]).unwrap(),
+        [json!({"integrity_check":"ok"})]
+    );
+    assert_eq!(
+        rows(
+            &db,
+            "SELECT record_key,content_hash,input_tokens FROM usage_records",
+            &[]
+        )
+        .unwrap(),
+        [json!({"record_key":"old","content_hash":"hash","input_tokens":100})]
+    );
+    for (table, since) in [
+        ("usage_timings", 6),
+        ("ingest_files", 7),
+        ("ingest_file_replaces", 7),
+        ("ingest_pending_sources", 7),
+        ("ingest_run_files", 7),
+    ] {
+        let exists = db.table_exists(None, table).unwrap();
+        assert_eq!(exists, version >= since, "v{version} {table}");
+    }
+}
+
+fn migration_backups(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut paths: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("ledger-v")
+                && p.extension().is_some_and(|ext| ext == "db")
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+#[test]
+fn migration_concurrent_v5_open_preserves_both_snapshots_and_cli_sync() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("ledger.db");
+    let old = migration_fixture(&file, 5);
+    assert!(
+        file.with_file_name("ledger.db-wal")
+            .metadata()
+            .unwrap()
+            .len()
+            > 32
+    );
+    let clock = Clock::Fixed(1768478400000);
+    let second = std::thread::scope(|scope| {
+        let (read, observed) = std::sync::mpsc::channel();
+        let (release, wait) = std::sync::mpsc::channel();
+        let opener = scope.spawn(|| {
+            VERSION_READ_HOOK.set(Some(Box::new(move |v| {
+                read.send(v).unwrap();
+                wait.recv().unwrap();
+            })));
+            Ledger::open(&file, clock.clone()).map(drop)
+        });
+        assert_eq!(observed.recv().unwrap(), 5);
+        VERSION_READ_HOOK.set(Some(Box::new(|v| assert_eq!(v, 5))));
+        drop(Ledger::open(&file, clock.clone()).unwrap());
+        release.send(()).unwrap();
+        opener.join().unwrap()
+    });
+    let after_opens = schema_version(&old);
+    let home = temp.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let sync = std::process::Command::new(env!("CARGO"))
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .args([
+            "run",
+            "--quiet",
+            "--locked",
+            "--offline",
+            "--bin",
+            "token-lens-cli",
+            "--",
+            "--data-dir",
+        ])
+        .arg(temp.path())
+        .arg("sync")
+        .env("TOKEN_LENS_PREVIEW_HOME", &home)
+        .env("TOKEN_LENS_PREVIEW_DATA_DIR", temp.path())
+        .output()
+        .unwrap();
+    assert!(
+        second.is_ok(),
+        "second open: {second:?}; user_version={}; CLI exit={:?}",
+        after_opens,
+        sync.status.code()
+    );
+    assert_eq!(after_opens, 7);
+    assert_eq!(
+        sync.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&sync.stderr)
+    );
+    let receipt: Value = serde_json::from_slice(&sync.stdout).unwrap();
+    assert_eq!(receipt["format_version"], 1);
+    assert_eq!(receipt["command"], "sync");
+    assert_eq!(receipt["data"]["rejected"], 0);
+    assert_migration_snapshot(&file, 7);
+    let backups = migration_backups(temp.path());
+    assert_eq!(backups.len(), 2);
+    for (backup, version) in backups.iter().zip([5, 6]) {
+        assert!(backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with(&format!("ledger-v{version}-2026-01-15-")));
+        assert_migration_snapshot(backup, version);
+    }
+    drop(Ledger::open(&file, clock).unwrap());
+    assert_eq!(migration_backups(temp.path()), backups);
+}
+
+#[test]
+fn migration_v6_standalone() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("ledger.db");
+    let _old = migration_fixture(&file, 6);
+    let previous = temp.path().join("ledger-v6-2026-01-15-1768478400000-0.db");
+    std::fs::write(&previous, b"earlier backup").unwrap();
+    drop(Ledger::open(&file, Clock::Fixed(1768478400000)).unwrap());
+    let backups = migration_backups(temp.path());
+    assert_eq!(
+        backups,
+        [
+            previous.clone(),
+            temp.path().join("ledger-v6-2026-01-15-1768478400000-1.db")
+        ]
+    );
+    assert_eq!(std::fs::read(previous).unwrap(), b"earlier backup");
+    assert_migration_snapshot(&backups[1], 6);
+    assert_migration_snapshot(&file, 7);
+}
+
+#[test]
+fn migration_inconsistent_v6_refused_before_backup() {
+    for table in [
+        "ingest_files",
+        "ingest_file_replaces",
+        "ingest_pending_sources",
+        "ingest_run_files",
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("ledger.db");
+        let old = migration_fixture(&file, 6);
+        old.execute_batch(&format!("CREATE TABLE {table}(marker TEXT)"))
+            .unwrap();
+        for _ in 0..2 {
+            let error = Ledger::open(&file, Clock::System).err().unwrap();
+            assert!(
+                error.0.starts_with("ledger_corrupt:") && error.0.contains(table),
+                "{error}"
+            );
+            assert_eq!(schema_version(&old), 6);
+            assert!(migration_backups(temp.path()).is_empty());
+        }
+    }
+}
+
+#[test]
+fn migration_backup_failure_preserves_source_step() {
+    for version in [5, 6] {
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("ledger.db");
+        let old = migration_fixture(&file, version);
+        // VACUUM rebuilds this index, which requires a collation unavailable to the backup connection.
+        old.execute_batch("CREATE INDEX backup_probe ON usage_records(source COLLATE NOCASE);
+            PRAGMA writable_schema=ON;
+            UPDATE sqlite_schema SET sql=replace(sql,'NOCASE','missing_collation') WHERE name='backup_probe';
+            PRAGMA writable_schema=OFF;").unwrap();
+        let error = Ledger::open(&file, Clock::System).err().unwrap();
+        assert!(error.0.contains("missing_collation"), "{error}");
+        assert_eq!(schema_version(&old), version);
+        let next_table = if version == 5 {
+            "usage_timings"
+        } else {
+            "ingest_files"
+        };
+        assert!(!old.table_exists(None, next_table).unwrap());
+        assert!(migration_backups(temp.path()).is_empty());
+        old.execute_batch("DROP INDEX backup_probe").unwrap();
+        drop(Ledger::open(&file, Clock::System).unwrap());
+        assert_migration_snapshot(&file, 7);
+    }
+}
+
+#[test]
+fn migration_refuses_future_version_observed_under_lock() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("ledger.db");
+    let old = migration_fixture(&file, 5);
+    let peer = Connection::open(&file).unwrap();
+    VERSION_READ_HOOK.set(Some(Box::new(move |v| {
+        assert_eq!(v, 5);
+        peer.pragma_update(None, "user_version", 8).unwrap();
+    })));
+    let error = Ledger::open(&file, Clock::System).err().unwrap();
+    assert!(error.0.starts_with("ledger_too_new:8:7:"), "{error}");
+    assert_eq!(schema_version(&old), 8);
+    assert!(migration_backups(temp.path()).is_empty());
+}
+
 #[test]
 fn e4_v5_migration_backup_is_consistent_with_live_wal_and_repeat_open() {
     let temp = tempfile::tempdir().unwrap();

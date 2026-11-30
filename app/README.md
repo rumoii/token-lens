@@ -55,14 +55,14 @@ AI 热点开着时（「价格与设置」的「联网与更新」，或首次�
 
 应用默认使用系统应用支持目录下的 `data`（Windows 为 `%APPDATA%\Token Lens\Token Lens\data`），可以用 `TOKEN_LENS_PREVIEW_DATA_DIR` 覆盖为绝对路径。`TOKEN_LENS_PREVIEW_HOME` 仍用于覆盖日志根目录。它忽略旧版 `TOKEN_LENS_DATA_DIR` 与 `DB_PATH`，不自动读取或迁移旧新闻目录及 `~/.token-lens`。
 
-接手旧版 Node 工具的账本：先关闭新旧两版，备份 `~/.token-lens`，再把其中的 `ledger.db` 以及存在的 `ledger.db-wal`、`ledger.db-shm` 一起复制到新版数据目录，然后启动新版。三个文件要同时复制，WAL 里可能有尚未合并进 `ledger.db` 的记录。桌面版每次升级账本结构前，都会在自己的数据目录用 `VACUUM INTO` 保存一份升级前版本的一致备份：升 v6（增加独立 usage_timings，不改用量表和价格）前存 v5 备份 `ledger-v5-…db`，升 v7（增加文件缓存表，不改用量、计时和价格）前存 v6 备份 `ledger-v6-…db`。不要在程序运行时直接复制主文件充当一致备份。
+接手旧版 Node 工具的账本：先关闭新旧两版，备份 `~/.token-lens`，再把其中的 `ledger.db` 以及存在的 `ledger.db-wal`、`ledger.db-shm` 一起复制到新版数据目录，然后启动新版。三个文件要同时复制，WAL 里可能有尚未合并进 `ledger.db` 的记录。桌面版先将 v1–v4 升到 v5。最早的自动恢复点是 v5，若要保留更早版本，须在打开前自行备份。升级 v5 和 v6 时，程序在账本所在目录分别生成 `ledger-v5-…db` 和 `ledger-v6-…db`。两份备份都包含已提交的 WAL 记录。
 
-回退到更早 schema 的旧桌面程序：旧程序拒绝打开更高版本的账本，不能只换 exe 后继续用新的数据目录。以回到 v6 程序为例（回到 v5 程序时把 v6 换成 v5、v7 换成 v6）：
+回退到旧桌面程序，或处理账本标记为 v6 却已有 v7 缓存表的启动错误（`ledger_corrupt`）：
 
-1. 关闭所有桌面实例，保留 v7 数据目录及其 WAL/SHM，不覆盖它们。
-2. 在该目录找到升级前生成的 `ledger-v6-YYYY-MM-DD-<毫秒时间>-<序号>.db`，核实它能以 SQLite 打开、user_version 为 6；恢复点是备份时刻，之后采集的记录不在该备份里。
-3. 新建一个独立的空恢复目录，把备份复制到其中并命名为 `ledger.db`。不要带入 v7 的 WAL/SHM；备份是 VACUUM INTO 生成的完整独立数据库。
-4. 在启动旧桌面程序的进程里把 `TOKEN_LENS_PREVIEW_DATA_DIR` 设置为恢复目录的绝对路径，再启动旧桌面程序的完整构建目录。恢复不需要改动 `~/.token-lens`；保留原 v7 目录，以便恢复新版时继续使用。
+1. 退出桌面程序，停止 CLI 和定时同步，保留原数据目录及其中的 `ledger.db`、`ledger.db-wal`、`ledger.db-shm`（如存在）。桌面程序和 CLI 都应更新到含并发迁移修复的版本，再继续升级。
+2. 找到与目标版本对应的 `ledger-v5-…db` 或 `ledger-v6-…db`，复制到新的空恢复目录，命名为 `ledger.db`。备份是独立数据库，恢复目录无需原库的 WAL/SHM。
+3. 在启动应用前，用只读 SQLite 连接检查副本。`PRAGMA integrity_check` 应只返回 `ok`，`PRAGMA user_version` 应与文件名一致。查询 `sqlite_schema` 核对表名：v5 无 `usage_timings`，v6 有该表，两者都没有 `ingest_files`、`ingest_file_replaces`、`ingest_pending_sources`、`ingest_run_files`。再核对 `usage_records` 中已知记录的键、哈希和 token 数。恢复点之后写入的记录不在备份内。
+4. 将 `TOKEN_LENS_PREVIEW_DATA_DIR` 设为已验证的恢复目录，用匹配版本的完整构建打开；需要继续升级时使用修复版。若没有可信备份，保留原件，在单独副本上核查结构和数据后再决定恢复方式。普通启动遇到错版会停止，请勿手工改原库的版本号。
 
 “重新读取全部日志”（来源页）只是不看文件缓存把日志重读一遍，不清空账本，也不是回退手段。
 

@@ -1,5 +1,5 @@
-use super::{Clock, Connection, Ledger, Result, Transaction, TransactionBehavior};
-use rusqlite::{params, OpenFlags, OptionalExtension};
+use super::{backup_schema, Clock, Error, Ledger, Result, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashMap, path::Path};
@@ -16,45 +16,23 @@ pub(in crate::stats) struct CachedFile {
     pub replaces: Vec<String>,
 }
 
-pub(super) fn migrate(
-    db: &Connection,
-    path: &Path,
-    clock: &Clock,
-    backup_needed: bool,
-) -> Result<()> {
-    let transaction = Transaction::new_unchecked(db, TransactionBehavior::Immediate)?;
-    let version: i64 = transaction.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    if version >= 7 {
-        return Ok(());
+pub(super) const SCHEMA: &str = include_str!("ingest_cache.sql");
+
+pub(super) fn migrate(tx: &Transaction<'_>, path: &Path, clock: &Clock) -> Result<()> {
+    let existing: Option<String> = tx.query_row(
+        "SELECT name FROM sqlite_schema WHERE name COLLATE NOCASE IN
+         ('ingest_files','ingest_file_replaces','ingest_pending_sources','ingest_run_files') LIMIT 1",
+        [], |row| row.get(0),
+    ).optional()?;
+    if let Some(name) = existing {
+        return Err(Error(
+            crate::startup_error::StartupCode::LedgerCorrupt.message(format!(
+                "账本结构版本为 6，但已有 v7 对象 {name}，请从已验证的备份恢复"
+            )),
+        ));
     }
-    let on_disk = path != Path::new(":memory:");
-    if backup_needed && on_disk {
-        let date = clock.iso();
-        let backup = (0..)
-            .map(|suffix| {
-                path.with_file_name(format!(
-                    "ledger-v6-{}-{}-{suffix}.db",
-                    &date[..10],
-                    clock.millis()
-                ))
-            })
-            .find(|backup| !backup.exists())
-            .unwrap();
-        // Hold the writer lock on the ledger while a second connection snapshots
-        // committed data, including the WAL, into the backup.
-        let reader = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        reader.execute("VACUUM INTO ?", [backup.to_string_lossy().as_ref()])?;
-    }
-    transaction.execute_batch(include_str!("ingest_cache.sql"))?;
-    transaction.execute_batch("PRAGMA user_version=7;")?;
-    transaction.commit()?;
-    if on_disk {
-        crate::diagnostics::RuntimeLog::new(path.parent().unwrap_or(Path::new(".")), None).write(
-            "INFO",
-            "ledger",
-            "migration schema=6->7",
-        );
-    }
+    backup_schema(path, 6, clock)?;
+    tx.execute_batch(SCHEMA)?;
     Ok(())
 }
 
