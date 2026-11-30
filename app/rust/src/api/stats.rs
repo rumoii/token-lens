@@ -691,7 +691,7 @@ pub struct StatsClient {
 }
 
 // Core queries preserve existing fields; the typed FFI also adds integer money.
-fn with_micros(mut value: Value) -> Value {
+pub(crate) fn with_micros(mut value: Value) -> Value {
     fn parse(usd: &Value) -> Option<i64> {
         let text = usd.as_str()?;
         let negative = text.starts_with('-');

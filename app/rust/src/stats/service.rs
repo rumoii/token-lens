@@ -12,7 +12,7 @@ mod s5_tests;
 #[path = "source_notes.rs"]
 mod source_notes;
 
-fn filter(params: &Value, offset: i32) -> Result<Value> {
+pub(crate) fn filter(params: &Value, offset: i32) -> Result<Value> {
     validate_range(params)?;
     let mut result = json!({"from":params["from"].as_str().unwrap_or(""),"to":params["to"].as_str().unwrap_or(""),"offsetMinutes":offset});
     for name in ["source", "model", "project"] {
@@ -69,7 +69,7 @@ fn totals_shape(value: &Value) -> Value {
     result["cost_usd"] = money(&value["cost_micros"]);
     result
 }
-fn snapshot(ledger: &Ledger, filter: &Value, tz: &str) -> Value {
+pub(crate) fn snapshot(ledger: &Ledger, filter: &Value, tz: &str) -> Value {
     json!({"generated_at":ledger.clock.iso(),"price_version":ledger.prices.version(),"tz":tz,"filters":filter})
 }
 fn display_parts(parts: &[i64; 4]) -> Value {

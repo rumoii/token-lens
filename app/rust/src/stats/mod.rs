@@ -7,6 +7,7 @@ pub(crate) mod ledger;
 pub(crate) mod lock;
 pub(crate) mod output;
 pub(crate) mod pricing;
+pub(crate) mod query_profile;
 pub(crate) mod service;
 pub(crate) mod timezone;
 #[cfg(test)]
