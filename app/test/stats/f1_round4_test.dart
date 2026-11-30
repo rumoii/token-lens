@@ -44,10 +44,10 @@ class RetryOverviewGateway extends FakeStatsGateway {
       ? read('year', () => super.timeseries(granularity, filter))
       : super.timeseries(granularity, filter);
   @override
-  Future<StatsBreakdown> breakdown(String by, StatsFilter filter) =>
+  Future<StatsBreakdownTotals> breakdownTotals(String by, StatsFilter filter) =>
       annual(filter) && by == 'source'
-      ? read('yearTools', () => super.breakdown(by, filter))
-      : super.breakdown(by, filter);
+      ? read('yearTools', () => super.breakdownTotals(by, filter))
+      : super.breakdownTotals(by, filter);
   @override
   Future<StatsSessions> sessions(
     StatsFilter filter, {

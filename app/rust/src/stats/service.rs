@@ -122,13 +122,45 @@ pub fn summary(ledger: &Ledger, params: &Value, offset: i32, tz: &str) -> Result
     )
 }
 
+fn breakdown_by(params: &Value) -> &str {
+    params["by"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("model")
+}
+
+fn breakdown_rows(ledger: &Ledger, by: &str, filter: &Value) -> Result<Vec<Value>> {
+    if by == "source_model" {
+        ledger.grouped("source", "model", filter)
+    } else {
+        ledger.breakdown(by, filter)
+    }
+}
+
+pub fn breakdown_totals(ledger: &Ledger, params: &Value, offset: i32, tz: &str) -> Result<Value> {
+    let _snapshot = ledger.db.unchecked_transaction()?;
+    let by = breakdown_by(params);
+    let filter = filter(params, offset)?;
+    let groups: Vec<_> = breakdown_rows(ledger, by, &filter)?
+        .iter()
+        .map(|row| {
+            let key = if by == "source_model" {
+                &row["inner_key"]
+            } else {
+                &row["bucket"]
+            };
+            json!({"key":key,"source":row["outer_key"],"model":row["inner_key"],"totals":totals_shape(row)})
+        })
+        .collect();
+    Ok(
+        json!({"by":by,"groups":groups,"totals":totals_shape(&ledger.totals(&filter)?),"snapshot":snapshot(ledger,&filter,tz)}),
+    )
+}
+
 pub fn breakdown(ledger: &Ledger, params: &Value, offset: i32, tz: &str) -> Result<Value> {
     // All usage and timing projections in this response share a committed snapshot.
     let _snapshot = ledger.db.unchecked_transaction()?;
-    let by = params["by"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .unwrap_or("model");
+    let by = breakdown_by(params);
     let filter = filter(params, offset)?;
     let mut kinds: HashMap<String, ([i64; 4], bool)> = HashMap::new();
     let group_key = |row: &Value| {
@@ -168,11 +200,7 @@ pub fn breakdown(ledger: &Ledger, params: &Value, offset: i32, tz: &str) -> Resu
             }
         }
     }
-    let raw = if by == "source_model" {
-        ledger.grouped("source", "model", &filter)?
-    } else {
-        ledger.breakdown(by, &filter)?
-    };
+    let raw = breakdown_rows(ledger, by, &filter)?;
     let timings = ledger.timing_groups(by, &filter)?;
     let groups: Vec<Value> = raw
         .iter()

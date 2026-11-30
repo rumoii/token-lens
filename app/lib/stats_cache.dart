@@ -176,6 +176,14 @@ final class CachedStatsGateway
   ), () => _inner.breakdown(by, filter));
 
   @override
+  Future<StatsBreakdownTotals> breakdownTotals(String by, StatsFilter filter) =>
+      _read((
+        'breakdownTotals',
+        by,
+        _filter(filter),
+      ), () => _inner.breakdownTotals(by, filter));
+
+  @override
   Future<StatsRequests> requestList(
     StatsFilter filter,
     StatsRequestQuery query,

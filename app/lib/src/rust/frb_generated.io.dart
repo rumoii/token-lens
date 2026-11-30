@@ -199,6 +199,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StatsGroup> dco_decode_list_stats_group(dynamic raw);
 
   @protected
+  List<StatsGroupTotals> dco_decode_list_stats_group_totals(dynamic raw);
+
+  @protected
   List<StatsLogDirectory> dco_decode_list_stats_log_directory(dynamic raw);
 
   @protected
@@ -354,6 +357,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatsBreakdown dco_decode_stats_breakdown(dynamic raw);
 
   @protected
+  StatsBreakdownTotals dco_decode_stats_breakdown_totals(dynamic raw);
+
+  @protected
   StatsBucket dco_decode_stats_bucket(dynamic raw);
 
   @protected
@@ -388,6 +394,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatsGroup dco_decode_stats_group(dynamic raw);
+
+  @protected
+  StatsGroupTotals dco_decode_stats_group_totals(dynamic raw);
 
   @protected
   StatsHealth dco_decode_stats_health(dynamic raw);
@@ -741,6 +750,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<StatsGroup> sse_decode_list_stats_group(SseDeserializer deserializer);
 
   @protected
+  List<StatsGroupTotals> sse_decode_list_stats_group_totals(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<StatsLogDirectory> sse_decode_list_stats_log_directory(
     SseDeserializer deserializer,
   );
@@ -954,6 +968,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatsBreakdown sse_decode_stats_breakdown(SseDeserializer deserializer);
 
   @protected
+  StatsBreakdownTotals sse_decode_stats_breakdown_totals(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   StatsBucket sse_decode_stats_bucket(SseDeserializer deserializer);
 
   @protected
@@ -996,6 +1015,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatsGroup sse_decode_stats_group(SseDeserializer deserializer);
+
+  @protected
+  StatsGroupTotals sse_decode_stats_group_totals(SseDeserializer deserializer);
 
   @protected
   StatsHealth sse_decode_stats_health(SseDeserializer deserializer);
@@ -1435,6 +1457,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_stats_group_totals(
+    List<StatsGroupTotals> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_stats_log_directory(
     List<StatsLogDirectory> self,
     SseSerializer serializer,
@@ -1699,6 +1727,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_stats_breakdown_totals(
+    StatsBreakdownTotals self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_stats_bucket(StatsBucket self, SseSerializer serializer);
 
   @protected
@@ -1757,6 +1791,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_stats_group(StatsGroup self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_stats_group_totals(
+    StatsGroupTotals self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_stats_health(StatsHealth self, SseSerializer serializer);

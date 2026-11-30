@@ -9,12 +9,18 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `change_prices`, `discovery_with_env`, `for_cli`, `initialize`, `open`, `sync_inner`, `sync_with_env`, `with_clock`, `with_micros`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `State`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `new_with_fixed_clock`
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<StatsClient>>
 abstract class StatsClient implements RustOpaqueInterface {
   Future<StatsBreakdown> breakdown({
+    required String by,
+    required StatsFilter filter,
+    required int offsetMinutes,
+  });
+
+  Future<StatsBreakdownTotals> breakdownTotals({
     required String by,
     required StatsFilter filter,
     required int offsetMinutes,
@@ -242,6 +248,34 @@ class StatsBreakdown {
   bool operator ==(Object other) =>
       identical(this, other) ||
       other is StatsBreakdown &&
+          runtimeType == other.runtimeType &&
+          by == other.by &&
+          groups == other.groups &&
+          totals == other.totals &&
+          snapshot == other.snapshot;
+}
+
+class StatsBreakdownTotals {
+  final String by;
+  final List<StatsGroupTotals> groups;
+  final StatsTotals totals;
+  final StatsSnapshot snapshot;
+
+  const StatsBreakdownTotals({
+    required this.by,
+    required this.groups,
+    required this.totals,
+    required this.snapshot,
+  });
+
+  @override
+  int get hashCode =>
+      by.hashCode ^ groups.hashCode ^ totals.hashCode ^ snapshot.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatsBreakdownTotals &&
           runtimeType == other.runtimeType &&
           by == other.by &&
           groups == other.groups &&
@@ -741,6 +775,34 @@ class StatsGroup {
           costByKind == other.costByKind &&
           requestCount == other.requestCount &&
           eventGrossTokens == other.eventGrossTokens;
+}
+
+class StatsGroupTotals {
+  final String? key;
+  final String? source;
+  final String? model;
+  final StatsTotals totals;
+
+  const StatsGroupTotals({
+    this.key,
+    this.source,
+    this.model,
+    required this.totals,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^ source.hashCode ^ model.hashCode ^ totals.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is StatsGroupTotals &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          source == other.source &&
+          model == other.model &&
+          totals == other.totals;
 }
 
 class StatsHealth {

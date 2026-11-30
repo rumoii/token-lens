@@ -205,6 +205,40 @@ class FakeStatsGateway implements StatsGateway {
   }
 
   @override
+  Future<StatsBreakdownTotals> breakdownTotals(
+    String by,
+    StatsFilter filter,
+  ) async {
+    await _read('breakdownTotals:$by');
+    return StatsBreakdownTotals(
+      by: by,
+      groups: [
+        for (final group in groups(filter, by: by))
+          StatsGroupTotals(
+            key: group.key,
+            source: group.source,
+            model: group.model,
+            totals: StatsTotals(
+              grossTokens: group.grossTokens,
+              inputTokens: group.inputTokens,
+              outputTokens: group.outputTokens,
+              cacheReadTokens: group.cacheReadTokens,
+              cacheWriteTokens: group.cacheWriteTokens,
+              costUsd: group.costUsd,
+              costMicros: group.costMicros,
+              unpricedRecords: group.unpricedRecords,
+              recordCount: group.recordCount,
+              requestCount: group.requestCount,
+              eventGrossTokens: group.eventGrossTokens,
+            ),
+          ),
+      ],
+      totals: totals(filter),
+      snapshot: demoSnapshot,
+    );
+  }
+
+  @override
   Future<StatsTimeseries> timeseries(
     String granularity,
     StatsFilter filter,

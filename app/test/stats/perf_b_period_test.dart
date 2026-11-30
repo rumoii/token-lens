@@ -53,6 +53,12 @@ class _Gateway extends FakeStatsGateway {
   }
 
   @override
+  Future<StatsBreakdownTotals> breakdownTotals(String by, StatsFilter filter) {
+    reads.add(('breakdownTotals:$by', filter.from));
+    return super.breakdownTotals(by, filter);
+  }
+
+  @override
   Future<StatsSources> sources() async {
     final base = await super.sources();
     return StatsSources(
@@ -109,8 +115,16 @@ void main() {
       hasLength(1),
     );
     expect(
-      fake.reads.where((read) => read == ('breakdown:source', yearFrom)),
+      fake.reads.where((read) => read == ('breakdownTotals:source', yearFrom)),
       hasLength(1),
+    );
+    expect(fake.reads, isNot(contains(('breakdown:source', yearFrom))));
+    final yearFilter = StatsFilter(from: yearFrom, to: dayKey(_now));
+    await c.gateway.breakdown('source', yearFilter);
+    expect(fake.reads, contains(('breakdown:source', yearFrom)));
+    expect(
+      await c.gateway.breakdownTotals('source', yearFilter),
+      same(original.yearTools),
     );
     for (final method in ['sources', 'pricing']) {
       expect(fake.requests.where((call) => call == method), hasLength(1));

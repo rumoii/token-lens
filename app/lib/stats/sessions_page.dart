@@ -78,8 +78,8 @@ class StatsSessionsPage extends StatefulWidget {
 class _StatsSessionsPageState extends State<StatsSessionsPage> {
   late final page = LensResource<StatsSessions>(changed);
   late final sources = LensResource<StatsSources>(changed);
-  late final projects = LensResource<StatsBreakdown>(changed);
-  late final models = LensResource<StatsBreakdown>(changed);
+  late final projects = LensResource<StatsBreakdownTotals>(changed);
+  late final models = LensResource<StatsBreakdownTotals>(changed);
   late final search = TextEditingController(text: q['q'] ?? '');
   Timer? searchDelay;
   List<StatsSessionItem> history = [];
@@ -197,13 +197,18 @@ class _StatsSessionsPageState extends State<StatsSessionsPage> {
     sources.read(c.ledgerVersion, () => c.gateway.sources());
     projects.read(
       (c.ledgerVersion, scope),
-      () =>
-          c.gateway.breakdown('project', c.visibleFilter(const StatsFilter())),
+      () => gateway.breakdownTotals(
+        'project',
+        c.visibleFilter(const StatsFilter()),
+      ),
       retainData: retainData,
     );
     models.read(
       (c.ledgerVersion, scope),
-      () => gateway.breakdown('model', c.visibleFilter(const StatsFilter())),
+      () => gateway.breakdownTotals(
+        'model',
+        c.visibleFilter(const StatsFilter()),
+      ),
       retainData: retainData,
     );
   }
@@ -409,10 +414,10 @@ class _StatsSessionsPageState extends State<StatsSessionsPage> {
         onClear: q['project'] == null ? null : () => filter('project', ''),
         options: [
           for (final g
-              in (projects.data?.groups ?? <StatsGroup>[])
+              in (projects.data?.groups ?? <StatsGroupTotals>[])
                   .where((g) => g.key?.isNotEmpty == true)
                   .toList()
-                ..sort((a, b) => b.grossTokens - a.grossTokens))
+                ..sort((a, b) => b.totals.grossTokens - a.totals.grossTokens))
             FilterOption(
               g.key!,
               projectName(
@@ -432,7 +437,7 @@ class _StatsSessionsPageState extends State<StatsSessionsPage> {
         selectedLabel: q['model'],
         onClear: q['model'] == null ? null : () => filter('model', ''),
         options: [
-          for (final g in models.data?.groups ?? <StatsGroup>[])
+          for (final g in models.data?.groups ?? <StatsGroupTotals>[])
             if (g.key?.isNotEmpty == true) FilterOption(g.key!, g.key!),
         ],
         onPick: (v) => filter('model', v),

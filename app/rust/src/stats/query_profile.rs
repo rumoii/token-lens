@@ -41,7 +41,11 @@ fn metrics(mut samples: Samples) -> BTreeMap<&'static str, Value> {
             values.sort_by(f64::total_cmp);
             (
                 *name,
-                json!({"medianMs":values[values.len() / 2], "minMs":values[0]}),
+                json!({
+                    "medianMs":values[values.len() / 2],
+                    "minMs":values[0],
+                    "maxMs":values.last().unwrap(),
+                }),
             )
         })
         .collect()
@@ -81,6 +85,7 @@ impl Query {
         filter: &StatsFilter,
         previous: &StatsFilter,
         offset: i32,
+        run: usize,
         samples: &mut Samples,
     ) -> Result<()> {
         let current = filter.clone();
@@ -92,6 +97,33 @@ impl Query {
             Self::Matrix => public_call(samples, || {
                 client.matrix("day".into(), "source".into(), current, offset)
             })?,
+            Self::Breakdown(by @ ("source" | "model" | "project")) => {
+                let full = |samples: &mut Samples| {
+                    measure(samples, "endToEndMs", || {
+                        client.breakdown(by.into(), filter.clone(), offset)
+                    })
+                };
+                let totals = |samples: &mut Samples| {
+                    measure(samples, "breakdownTotalsEndToEndMs", || {
+                        client.breakdown_totals(by.into(), filter.clone(), offset)
+                    })
+                };
+                let (full, totals) = if run.is_multiple_of(2) {
+                    (full(samples)?, totals(samples)?)
+                } else {
+                    let totals = totals(samples)?;
+                    (full(samples)?, totals)
+                };
+                if serde_json::to_value(&full.totals)? != serde_json::to_value(&totals.totals)?
+                    || full
+                        .groups
+                        .iter()
+                        .map(|group| &group.key)
+                        .ne(totals.groups.iter().map(|group| &group.key))
+                {
+                    return Err("breakdown totals or group order differed during profiling".into());
+                }
+            }
             Self::Breakdown(by) => {
                 public_call(samples, || client.breakdown(by.into(), current, offset))?
             }
@@ -432,7 +464,7 @@ pub fn query_profile(data: &Path) -> Result<Value> {
         ("matrixDaySource", Query::Matrix, &week),
         ("breakdownSource", Query::Breakdown("source"), &year),
         ("breakdownModel", Query::Breakdown("model"), &all),
-        ("breakdownProject", Query::Breakdown("project"), &week),
+        ("breakdownProject", Query::Breakdown("project"), &all),
         (
             "breakdownSourceModel",
             Query::Breakdown("source_model"),
@@ -447,7 +479,7 @@ pub fn query_profile(data: &Path) -> Result<Value> {
         let mut samples = Samples::new();
         let mut counts = BTreeMap::new();
         for run in 0..RUNS {
-            query.public(&client, filter, &previous, offset, &mut samples)?;
+            query.public(&client, filter, &previous, offset, run, &mut samples)?;
             let ledger = measure(&mut samples, "ledgerOpenMs", || {
                 Ledger::open(&path, clock.clone())
             })?;

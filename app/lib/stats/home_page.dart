@@ -1549,7 +1549,7 @@ class _StatsHomeState extends State<StatsHome> {
         newcomer = active < 30;
     final top =
         (data.yearTools.groups.where((g) => g.key != null).toList()
-              ..sort((a, b) => b.grossTokens - a.grossTokens))
+              ..sort((a, b) => b.totals.grossTokens - a.totals.grossTokens))
             .firstOrNull;
     final busyDay = busy == null ? null : DateTime.parse(busy.key);
     final cells = <Widget>[];
@@ -1641,7 +1641,7 @@ class _StatsHomeState extends State<StatsHome> {
               ? ''
               : context.strings.shareOfTotal(
                   percentage(
-                    top.grossTokens /
+                    top.totals.grossTokens /
                         math.max(1, data.yearTools.totals.grossTokens),
                   ),
                 ),

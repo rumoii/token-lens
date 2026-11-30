@@ -149,6 +149,9 @@ class _DemoGateway extends RustStatsGateway {
   Future<StatsBreakdown> breakdown(String by, StatsFilter filter) =>
       track(super.breakdown(by, filter));
   @override
+  Future<StatsBreakdownTotals> breakdownTotals(String by, StatsFilter filter) =>
+      track(super.breakdownTotals(by, filter));
+  @override
   Future<StatsSessions> sessions(
     StatsFilter filter, {
     int limit = 5,

@@ -248,6 +248,20 @@ pub struct StatsBreakdown {
     pub totals: StatsTotals,
     pub snapshot: StatsSnapshot,
 }
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StatsGroupTotals {
+    pub key: Option<String>,
+    pub source: Option<String>,
+    pub model: Option<String>,
+    pub totals: StatsTotals,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StatsBreakdownTotals {
+    pub by: String,
+    pub groups: Vec<StatsGroupTotals>,
+    pub totals: StatsTotals,
+    pub snapshot: StatsSnapshot,
+}
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StatsCounts {
     #[serde(default)]
@@ -1008,6 +1022,23 @@ impl StatsClient {
         })();
         self.state.log.ffi("breakdown", result)
     }
+    pub fn breakdown_totals(
+        &self,
+        by: String,
+        filter: StatsFilter,
+        offset_minutes: i32,
+    ) -> Result<StatsBreakdownTotals, String> {
+        let result = (|| {
+            let ledger = self.open()?;
+            let mut params = serde_json::to_value(filter).unwrap();
+            params["by"] = json!(by);
+            let value =
+                service::breakdown_totals(&ledger, &params, offset_minutes, &self.state.timezone)
+                    .map_err(|e| e.to_string())?;
+            serde_json::from_value(with_micros(value)).map_err(|e| e.to_string())
+        })();
+        self.state.log.ffi("breakdown_totals", result)
+    }
     pub fn mini_usage(
         &self,
         local_midnight_ms: i64,
@@ -1449,6 +1480,142 @@ mod mini_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn breakdown_totals_matches_full_breakdown_in_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let client = StatsClient::new_with_fixed_clock(
+            temp.path().join("data").to_string_lossy().into(),
+            Some(temp.path().join("home").to_string_lossy().into()),
+            1768478400000,
+        )
+        .unwrap();
+        let ledger = client.open().unwrap();
+        ledger
+            .db
+            .execute_batch(
+                "INSERT INTO usage_records (
+                record_key, content_hash, source, model, project_key, observed_at, kind,
+                input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+                price_version, cost_micros, active
+            ) VALUES
+                ('unpriced', '', 'codex', NULL, NULL, '2026-01-15T04:59:00.000Z',
+                    'event', NULL, 12, 13, NULL, NULL, NULL, 1),
+                ('old-price', '', 'codex', 'model-a', '/alpha', '2026-01-15T05:00:00.000Z',
+                    'event', 23, 34, NULL, 45, 'old', 1234567, 1),
+                ('hidden', '', 'claude', 'model-b', '/beta', '2026-01-15T06:00:00.000Z',
+                    'cumulative', 100, NULL, 200, 300, 'old', 2345678, 1),
+                ('empty', '', 'pi', '', '', '2026-01-15T07:00:00.000Z',
+                    'event', 3, 5, NULL, 7, NULL, NULL, 1),
+                ('inactive', '', 'codex', 'model-a', '/alpha', '2026-01-15T08:00:00.000Z',
+                    'event', 999, 888, 777, 666, 'old', 9999999, 0);",
+            )
+            .unwrap();
+        drop(ledger);
+
+        let filters = [
+            ("all", StatsFilter::default(), 4),
+            (
+                "hide claude",
+                StatsFilter {
+                    exclude_sources: Some(vec!["claude".into()]),
+                    ..Default::default()
+                },
+                3,
+            ),
+            (
+                "local day",
+                StatsFilter {
+                    from: Some("2026-01-15".into()),
+                    to: Some("2026-01-15".into()),
+                    ..Default::default()
+                },
+                3,
+            ),
+            (
+                "missing model",
+                StatsFilter {
+                    missing: Some("model".into()),
+                    ..Default::default()
+                },
+                2,
+            ),
+            (
+                "missing project",
+                StatsFilter {
+                    missing: Some("project".into()),
+                    ..Default::default()
+                },
+                2,
+            ),
+            (
+                "exact selectors",
+                StatsFilter {
+                    source: Some("codex".into()),
+                    model: Some("model-a".into()),
+                    project: Some("/alpha".into()),
+                    ..Default::default()
+                },
+                1,
+            ),
+            (
+                "empty result",
+                StatsFilter {
+                    source: Some("qwen".into()),
+                    ..Default::default()
+                },
+                0,
+            ),
+        ];
+        for by in ["source", "model", "project", "source_model"] {
+            for (scenario, filter, expected_count) in &filters {
+                let full = client.breakdown(by.into(), filter.clone(), -300).unwrap();
+                assert_eq!(
+                    full.totals.record_count, *expected_count,
+                    "{by}: {scenario}"
+                );
+                let light = client
+                    .breakdown_totals(by.into(), filter.clone(), -300)
+                    .unwrap();
+                let full = serde_json::to_value(full).unwrap();
+                let light = serde_json::to_value(light).unwrap();
+                for field in ["by", "totals", "snapshot"] {
+                    assert_eq!(light[field], full[field], "{by}: {scenario}: {field}");
+                }
+                let full_groups = full["groups"].as_array().unwrap();
+                let light_groups = light["groups"].as_array().unwrap();
+                assert_eq!(light_groups.len(), full_groups.len(), "{by}: {scenario}");
+                for (light, full) in light_groups.iter().zip(full_groups) {
+                    for field in ["key", "source", "model"] {
+                        assert_eq!(light[field], full[field], "{by}: {scenario}: {field}");
+                    }
+                    let totals = light["totals"].as_object().unwrap();
+                    for (field, value) in totals {
+                        assert_eq!(value, &full[field], "{by}: {scenario}: {field}");
+                    }
+                }
+            }
+        }
+        for (by, filter) in [
+            ("invalid", StatsFilter::default()),
+            (
+                "source",
+                StatsFilter {
+                    from: Some("2026-01-16".into()),
+                    to: Some("2026-01-15".into()),
+                    ..Default::default()
+                },
+            ),
+        ] {
+            assert_eq!(
+                client
+                    .breakdown_totals(by.into(), filter.clone(), 0)
+                    .unwrap_err(),
+                client.breakdown(by.into(), filter, 0).unwrap_err(),
+            );
+        }
+    }
+
     #[test]
     fn requests_ffi_preserves_nulls_and_session_snapshot() {
         let temp = tempfile::tempdir().unwrap();

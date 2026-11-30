@@ -225,6 +225,15 @@ void main() {
       expect(view.totals.grossTokens, 160);
       expect(view.totals.costMicros, 1054);
       expect(view.totals.costUsd, '0.001054');
+      final light = await gateway.breakdownTotals(
+        'source',
+        const StatsFilter(),
+      );
+      expect(light.totals, view.totals);
+      expect(light.groups.single.key, 'claude');
+      expect(light.groups.single.totals.grossTokens, 160);
+      expect(light.groups.single.totals.requestCount, 1);
+      expect(light.groups.single.totals.costMicros, 1054);
       expect(
         (await gateway.breakdown(
           'source',

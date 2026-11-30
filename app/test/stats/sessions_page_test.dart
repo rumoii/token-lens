@@ -133,6 +133,32 @@ Future<StatsController> mountSessions(
 }
 
 void main() {
+  testWidgets('session dropdowns share cached breakdown totals', (
+    tester,
+  ) async {
+    final fake = SessionsGateway();
+    final c = await mountSessions(tester, fake);
+    Iterable<String> dropdownReads() => fake.requests.where(
+      (read) => read.endsWith(':project') || read.endsWith(':model'),
+    );
+    const expected = ['breakdownTotals:project', 'breakdownTotals:model'];
+    expect(dropdownReads(), expected);
+
+    final state = tester.state(find.byType(StatsPage)) as dynamic;
+    state.navigate('home', <String, String>{});
+    await tester.pumpAndSettle();
+    state.navigate('sessions', <String, String>{});
+    await tester.pumpAndSettle();
+    expect(dropdownReads(), expected);
+
+    c.ledgerVersion++;
+    state.navigate('home', <String, String>{});
+    await tester.pumpAndSettle();
+    state.navigate('sessions', <String, String>{});
+    await tester.pumpAndSettle();
+    expect(dropdownReads(), [...expected, ...expected]);
+  });
+
   testWidgets('pages.test 会话空态', (tester) async {
     await mountSessions(tester, SessionsGateway()..empty = true);
     expect(find.text('还没有任何用量'), findsOneWidget);

@@ -8,6 +8,7 @@ abstract interface class StatsGateway {
   Future<StatsTimeseries> timeseries(String granularity, StatsFilter filter);
   Future<StatsMatrix> matrix(String granularity, String by, StatsFilter filter);
   Future<StatsBreakdown> breakdown(String by, StatsFilter filter);
+  Future<StatsBreakdownTotals> breakdownTotals(String by, StatsFilter filter);
   Future<StatsRequests> requestList(
     StatsFilter filter,
     StatsRequestQuery query,
@@ -162,6 +163,13 @@ class RustStatsGateway
   @override
   Future<StatsBreakdown> breakdown(String by, StatsFilter filter) =>
       client.breakdown(by: by, filter: filter, offsetMinutes: offsetMinutes);
+  @override
+  Future<StatsBreakdownTotals> breakdownTotals(String by, StatsFilter filter) =>
+      client.breakdownTotals(
+        by: by,
+        filter: filter,
+        offsetMinutes: offsetMinutes,
+      );
   @override
   Future<StatsSessions> sessions(
     StatsFilter filter, {

@@ -40,7 +40,8 @@ class StatsHomeData {
   final StatsTimeseries? previousDays, previousHours;
   final StatsSummary? previous;
   final StatsComparison? comparison;
-  final StatsBreakdown pairs, yearTools, sidebar;
+  final StatsBreakdown pairs, sidebar;
+  final StatsBreakdownTotals yearTools;
   final StatsMatrix matrix;
   final PeriodAxis axis;
   final StatsSessions recent;
@@ -633,9 +634,9 @@ class StatsController extends ChangeNotifier {
       ),
       resource(
         'yearTools',
-        gateway.breakdown('source', yearFilter),
+        gateway.breakdownTotals('source', yearFilter),
         overview?.yearTools ??
-            const StatsBreakdown(
+            const StatsBreakdownTotals(
               by: 'source',
               groups: [],
               totals: emptyTotals,
@@ -705,7 +706,7 @@ class StatsController extends ChangeNotifier {
           days: results[1] as StatsTimeseries,
           pairs: results[2] as StatsBreakdown,
           year: results[3] as StatsTimeseries,
-          yearTools: results[4] as StatsBreakdown,
+          yearTools: results[4] as StatsBreakdownTotals,
           recent: results[5] as StatsSessions,
           sources: results[6] as StatsSources,
           pricing: results[7] as StatsPricing,
