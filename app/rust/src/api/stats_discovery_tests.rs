@@ -238,12 +238,263 @@ fn s0a_preview_skips_a_linked_log_directory() {
     assert_eq!(records(&preview), 0);
 }
 
+fn preview_rows(root: &Path, round: &str, sql: &str) -> Vec<serde_json::Value> {
+    let preview = client(&root.join("data").join(round), &root.join("home"));
+    preview.sync_isolated().unwrap();
+    crate::stats::ledger::rows(&preview.open().unwrap().db, sql, &[]).unwrap()
+}
+
+fn file_link(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let result = std::os::windows::fs::symlink_file(target, link);
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        if error.raw_os_error() == Some(1314)
+            || error.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            eprintln!("Skipping file symlink assertion for {link:?}: {error}");
+            return false;
+        }
+    }
+    result.unwrap();
+    true
+}
+
+#[test]
+fn preview_scope_d1_linked_main_log_is_ignored() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let main = root.join("home/.claude/projects/s/usage.jsonl");
+    let outside = root.join("outside/usage.jsonl");
+    let query = "SELECT session_id FROM usage_records";
+    fixture(&main, CLAUDE);
+    assert_eq!(
+        preview_rows(root, "local", query),
+        [json!({"session_id":"s0a"})]
+    );
+    fs::remove_file(&main).unwrap();
+    assert!(preview_rows(root, "missing", query).is_empty());
+    fixture(&outside, &CLAUDE.replace("s0a", "outside-mark"));
+    if file_link(&outside, &main) {
+        assert!(preview_rows(root, "linked", query).is_empty());
+    }
+}
+
+const PREVIEW_SCOPE_GROK: &str = r#"{"timestamp":"2026-01-15T12:00:00Z","params":{"sessionId":"synthetic","update":{"sessionUpdate":"turn_completed","turnId":"turn","usage":{"inputTokens":10}}}}"#;
+const PREVIEW_SCOPE_CLINE: &str =
+    r#"[{"role":"assistant","id":"request","ts":1768478400000,"usage":{"input_tokens":10}}]"#;
+const PREVIEW_SCOPE_OPENHANDS: &str = r#"{"id":"synthetic","agent":{"kind":"Agent"},"stats":{"usage_to_metrics":{"main":{"token_usages":[{"response_id":"local","model":"local-model","prompt_tokens":10,"cache_read_tokens":0,"cache_write_tokens":0},{"response_id":"linked","model":"linked-model","prompt_tokens":20,"cache_read_tokens":0,"cache_write_tokens":0}]}}}}"#;
+
+fn preview_model_sidecar(main: &str, contents: &str, sidecar: &str, metadata: &str) {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let local = root.join("home").join(sidecar);
+    let outside = root.join("outside/sidecar.json");
+    let query = "SELECT model, input_tokens FROM usage_records";
+    fixture(&root.join("home").join(main), contents);
+    fixture(&local, &metadata.replace("marker", "local-model"));
+    assert_eq!(
+        preview_rows(root, "local", query),
+        [json!({"model":"local-model", "input_tokens":10})]
+    );
+    fs::remove_file(&local).unwrap();
+    let missing = preview_rows(root, "missing", query);
+    assert_eq!(missing, [json!({"model":null, "input_tokens":10})]);
+    fixture(&outside, &metadata.replace("marker", "outside-model"));
+    if file_link(&outside, &local) {
+        assert_eq!(preview_rows(root, "linked", query), missing);
+    }
+}
+
+#[test]
+fn preview_scope_d1_linked_grok_summary_is_missing() {
+    preview_model_sidecar(
+        ".grok/sessions/p/ledger/updates.jsonl",
+        PREVIEW_SCOPE_GROK,
+        ".grok/sessions/p/ledger/summary.json",
+        r#"{"current_model_id":"marker"}"#,
+    );
+}
+
+fn preview_cline_sidecar(extension: &str) {
+    let base = if cfg!(windows) {
+        "AppData/Roaming"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".config"
+    };
+    let task = format!("{base}/Code/User/globalStorage/{extension}/tasks/id");
+    preview_model_sidecar(
+        &format!("{task}/api_conversation_history.json"),
+        PREVIEW_SCOPE_CLINE,
+        &format!("{task}/ui_messages.json"),
+        r#"[{"apiConfiguration":{"model":"marker"}}]"#,
+    );
+}
+
+#[test]
+fn preview_scope_d1_linked_cline_messages_are_missing() {
+    preview_cline_sidecar("saoudrizwan.claude-dev");
+}
+
+#[test]
+fn preview_scope_d1_linked_roo_messages_are_missing() {
+    preview_cline_sidecar("rooveterinaryinc.roo-cline");
+}
+
+#[test]
+fn preview_scope_d1_linked_openhands_events_directory_is_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let conversation = root.join("home/.openhands/conversations/synthetic");
+    let events = conversation.join("events");
+    let outside = root.join("outside/events");
+    let name = "event-00000-aaaaaaaa.json";
+    let query = "SELECT model, observed_at FROM usage_records";
+    fixture(
+        &conversation.join("base_state.json"),
+        PREVIEW_SCOPE_OPENHANDS,
+    );
+    fixture(
+        &events.join(name),
+        r#"{"llm_response_id":"local","timestamp":"2026-01-15T12:00:00Z"}"#,
+    );
+    assert_eq!(
+        preview_rows(root, "local", query),
+        [json!({"model":"local-model", "observed_at":"2026-01-15T12:00:00.000Z"})]
+    );
+    fs::remove_file(events.join(name)).unwrap();
+    fs::remove_dir(&events).unwrap();
+    let missing = preview_rows(root, "missing", query);
+    assert!(missing.is_empty());
+    fixture(
+        &outside.join(name),
+        r#"{"llm_response_id":"linked","timestamp":"2026-01-15T23:00:00Z"}"#,
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &events).unwrap();
+    #[cfg(windows)]
+    junction(&events, &outside);
+    assert_eq!(preview_rows(root, "linked", query), missing);
+}
+
+#[test]
+fn preview_scope_d1_linked_openhands_event_is_missing_but_local_event_is_used() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let conversation = root.join("home/.openhands/conversations/synthetic");
+    let local = conversation.join("events/event-00001-bbbbbbbb.json");
+    let outside = root.join("outside/event.json");
+    let query = "SELECT model FROM usage_records ORDER BY model";
+    fixture(
+        &conversation.join("base_state.json"),
+        PREVIEW_SCOPE_OPENHANDS,
+    );
+    fixture(
+        &conversation.join("events/event-00000-aaaaaaaa.json"),
+        r#"{"llm_response_id":"local","timestamp":"2026-01-15T12:00:00Z"}"#,
+    );
+    fixture(
+        &local,
+        r#"{"llm_response_id":"linked","timestamp":"2026-01-15T13:00:00Z"}"#,
+    );
+    assert_eq!(
+        preview_rows(root, "local", query),
+        [
+            json!({"model":"linked-model"}),
+            json!({"model":"local-model"})
+        ]
+    );
+    fs::remove_file(&local).unwrap();
+    let missing = preview_rows(root, "missing", query);
+    assert_eq!(missing, [json!({"model":"local-model"})]);
+    fixture(
+        &outside,
+        r#"{"llm_response_id":"linked","timestamp":"2026-01-15T23:00:00Z"}"#,
+    );
+    if file_link(&outside, &local) {
+        assert_eq!(preview_rows(root, "linked", query), missing);
+    }
+}
+
+#[test]
+fn preview_scope_d2_linked_codebuddy_desktop_index_is_missing() {
+    let base = if cfg!(windows) {
+        "AppData/Local"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else {
+        ".local/share"
+    };
+    let history = format!("{base}/CodeBuddyExtension/Data/history/workspace");
+    preview_model_sidecar(
+        &format!("{history}/id/index.json"),
+        r#"{"requests":[{"id":"request","startedAt":1768478400000,"usage":{"inputTokens":10}}]}"#,
+        &format!("{history}/index.json"),
+        r#"{"conversations":[{"id":"id","selectedModelId":"marker"}]}"#,
+    );
+}
+
+const COPILOT_CUMULATIVE: &str = "CREATE TABLE sessions(id,model,total_input_tokens,total_output_tokens,total_cached_tokens,total_reasoning_tokens,created_at,updated_at); INSERT INTO sessions VALUES('s','local-cumulative',42,3,NULL,NULL,1768478400000,NULL)";
+const COPILOT_USAGE: &str = "SELECT kind, model, input_tokens FROM usage_records WHERE active=1";
+
+#[test]
+fn preview_scope_d2_linked_copilot_sibling_is_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sibling = root.join("home/.copilot/session-store.db");
+    let outside = root.join("outside/session-store.db");
+    fixture(&root.join("home/.copilot/data.db"), COPILOT_CUMULATIVE);
+    fixture(&sibling, COPILOT);
+    assert_eq!(
+        preview_rows(root, "local", COPILOT_USAGE),
+        [json!({"kind":"event", "model":"m", "input_tokens":10})]
+    );
+    fs::remove_file(&sibling).unwrap();
+    let missing = preview_rows(root, "missing", COPILOT_USAGE);
+    assert_eq!(
+        missing,
+        [json!({"kind":"cumulative", "model":"local-cumulative", "input_tokens":42})]
+    );
+    fixture(&outside, &COPILOT.replace("'m'", "'outside-model'"));
+    if file_link(&outside, &sibling) {
+        assert_eq!(preview_rows(root, "linked", COPILOT_USAGE), missing);
+    }
+}
+
+#[test]
+fn preview_scope_d2_copilot_sibling_with_linked_wal_is_missing() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let sibling = root.join("home/.copilot/session-store.db");
+    let wal = root.join("home/.copilot/session-store.db-wal");
+    let outside = root.join("outside/session-store.db-wal");
+    fixture(&root.join("home/.copilot/data.db"), COPILOT_CUMULATIVE);
+    let missing = preview_rows(root, "missing", COPILOT_USAGE);
+    assert_eq!(
+        missing,
+        [json!({"kind":"cumulative", "model":"local-cumulative", "input_tokens":42})]
+    );
+    fixture(&sibling, COPILOT);
+    assert_eq!(
+        preview_rows(root, "local", COPILOT_USAGE),
+        [json!({"kind":"event", "model":"m", "input_tokens":10})]
+    );
+    fixture(&outside, "synthetic outside WAL marker");
+    if file_link(&outside, &wal) {
+        assert_eq!(preview_rows(root, "linked-wal", COPILOT_USAGE), missing);
+    }
+}
+
 #[cfg(windows)]
 fn junction(link: &Path, target: &Path) {
     let output = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
-        .arg(link)
-        .arg(target)
+        .arg(link.components().collect::<PathBuf>())
+        .arg(target.components().collect::<PathBuf>())
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

@@ -1,8 +1,9 @@
-use super::{adapters, LocalZone, Revisions};
+use super::{adapters, discovery, LocalZone, Revisions};
 use serde::Serialize;
 use std::{collections::BTreeMap, fs, io, path::Path, time::UNIX_EPOCH};
 
 const FORMAT: u32 = 1;
+const PREVIEW_FORMAT: u32 = 2;
 
 #[derive(Serialize)]
 struct FileState {
@@ -11,9 +12,39 @@ struct FileState {
     directory: bool,
 }
 
-fn state(path: &Path) -> io::Result<Option<FileState>> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
+#[cfg(test)]
+thread_local! {
+    static ACCESSES: std::cell::RefCell<Option<Vec<std::path::PathBuf>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(super) fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<std::path::PathBuf>) {
+    ACCESSES.with(|log| log.replace(Some(Vec::new())));
+    let output = run();
+    (output, ACCESSES.with(|log| log.take().unwrap()))
+}
+
+#[cfg(test)]
+fn record_access(path: &Path) {
+    ACCESSES.with(|log| {
+        if let Some(paths) = log.borrow_mut().as_mut() {
+            paths.push(path.to_path_buf());
+        }
+    });
+}
+
+fn state(path: &Path, preview_home: Option<&Path>) -> io::Result<Option<FileState>> {
+    let checked = match preview_home {
+        Some(home) => discovery::preview_metadata(home, path),
+        None => {
+            #[cfg(test)]
+            record_access(path);
+            fs::metadata(path).map(Some)
+        }
+    };
+    let metadata = match checked {
+        Ok(Some(metadata)) => metadata,
+        Ok(None) => return Ok(None),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
@@ -34,27 +65,42 @@ pub(super) fn fingerprint(
     path: &Path,
     zone: Option<&str>,
     revisions: Revisions,
+    preview_home: Option<&Path>,
 ) -> Option<String> {
     let zone = zone?;
     path.to_str()?;
-    let main = state(path).ok()??;
+    let main = state(path, preview_home).ok()??;
     if main.directory {
         return None;
     }
     let mut inputs = BTreeMap::new();
     if let Some(sidecar) = adapters::sidecar(source, path) {
-        inputs.insert(sidecar.to_str()?.to_owned(), state(&sidecar).ok()?);
+        inputs.insert(
+            sidecar.to_str()?.to_owned(),
+            state(&sidecar, preview_home).ok()?,
+        );
     }
     if source == "openhands" {
-        let directory = adapters::openhands_events(path);
-        match fs::read_dir(directory) {
-            Ok(entries) => {
+        let entries = adapters::openhands_events(path, preview_home)
+            .ok()?
+            .map(|directory| {
+                #[cfg(test)]
+                record_access(&directory);
+                fs::read_dir(directory)
+            })
+            .transpose();
+        match entries {
+            Ok(None) => {}
+            Ok(Some(entries)) => {
                 for entry in entries {
                     let entry = entry.ok()?;
                     let name = entry.file_name();
                     let name = name.to_str()?;
                     if adapters::openhands_event_name(name) {
-                        inputs.insert(name.to_owned(), state(&entry.path()).ok()?);
+                        let event = state(&entry.path(), preview_home).ok()?;
+                        if preview_home.is_none() || event.is_some() {
+                            inputs.insert(name.to_owned(), event);
+                        }
                     }
                 }
             }
@@ -63,7 +109,11 @@ pub(super) fn fingerprint(
         }
     }
     serde_json::to_string(&(
-        FORMAT,
+        if preview_home.is_some() {
+            PREVIEW_FORMAT
+        } else {
+            FORMAT
+        },
         revisions.usage,
         revisions.timing,
         zone,
@@ -140,6 +190,6 @@ fn ignores_windows_buffer_contents_after_first_nul() {
 #[cfg(not(windows))]
 fn system_zone_identity() -> Option<String> {
     let zone = crate::stats::timezone::system_timezone().ok()?;
-    let rules = state(Path::new("/etc/localtime")).ok()?;
+    let rules = state(Path::new("/etc/localtime"), None).ok()?;
     serde_json::to_string(&("system", zone, rules)).ok()
 }

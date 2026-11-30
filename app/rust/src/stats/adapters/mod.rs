@@ -135,7 +135,7 @@ pub(super) fn parse_profiled(
             "kilo" => kilo::parse(file, zone, &mut notes),
             "goose" => goose::parse(file, zone, &mut notes),
             "zed" => zed::parse(file, zone, &mut notes),
-            "copilot" => copilot::parse(identity, file, zone, &mut notes),
+            "copilot" => copilot::parse(identity, file, zone, preview_home, &mut notes),
             "minimax" => minimax::parse(file, zone, &mut notes),
             "zcode" => zcode::parse(file, zone, &mut notes),
             "anythingllm" => anythingllm::parse(file, zone, &mut notes),
@@ -146,18 +146,7 @@ pub(super) fn parse_profiled(
         phases.sqlite_files += 1;
         return Ok((records?, notes));
     }
-    if matches!(
-        source,
-        "cline"
-            | "gemini"
-            | "openhands"
-            | "trae"
-            | "openclaw"
-            | "kimi"
-            | "codebuddy"
-            | "commandcode"
-    ) && !file.exists()
-    {
+    if optional_text_input(source) && !file.exists() {
         return Ok((Vec::new(), notes));
     }
     let started = Instant::now();
@@ -188,23 +177,37 @@ pub(super) fn parse_profiled(
         "cursor" => cursor::csv(identity, &bytes, zone, &mut notes),
         "qwen" => qwen::parse(identity, file, &bytes, zone, &mut notes),
         "dsh" => dsh::parse(identity, file, &bytes, zone, &mut notes),
-        "grok" => grok::parse(identity, file, &bytes, zone, &mut notes),
+        "grok" => grok::parse(identity, file, &bytes, zone, preview_home, &mut notes),
         "aider" => aider::parse(identity, file, &bytes, zone, &mut notes),
         "pi" => pi::parse(identity, file, &bytes, zone, &mut notes),
         "commandcode" => commandcode::parse(identity, file, &bytes, zone, &mut notes),
-        "cline" => cline::parse(identity, file, &bytes, zone, &mut notes),
+        "cline" => cline::parse(identity, file, &bytes, zone, preview_home, &mut notes),
         "gemini" => gemini::parse(identity, file, &bytes, zone, &mut notes),
         "continue" => continue_::parse(identity, file, &bytes, zone, &mut notes),
         "trae" => trae::parse(identity, file, &bytes, zone, &mut notes),
         "openclaw" => openclaw::parse(identity, file, &bytes, zone, &mut notes),
         "kimi" => kimi::parse(identity, file, &bytes, zone, &mut notes),
-        "openhands" => openhands::parse(identity, file, &bytes, zone, &mut notes),
-        "codebuddy" => codebuddy::parse(identity, file, &bytes, zone, &mut notes),
+        "openhands" => openhands::parse(identity, file, &bytes, zone, preview_home, &mut notes),
+        "codebuddy" => codebuddy::parse(identity, file, &bytes, zone, preview_home, &mut notes),
         _ => Err(Error(format!("unknown source: {source}"))),
     };
     phases.parse_ns += started.elapsed().as_nanos() as u64;
     phases.text_parsed_files += 1;
     Ok((records?, notes))
+}
+
+pub(super) fn optional_text_input(source: &str) -> bool {
+    matches!(
+        source,
+        "cline"
+            | "gemini"
+            | "openhands"
+            | "trae"
+            | "openclaw"
+            | "kimi"
+            | "codebuddy"
+            | "commandcode"
+    )
 }
 
 pub(super) fn uses_sqlite(source: &str, file: &Path) -> bool {
@@ -243,8 +246,23 @@ pub(super) fn sidecar(source: &str, file: &Path) -> Option<std::path::PathBuf> {
     }
 }
 
-pub(super) fn openhands_events(file: &Path) -> std::path::PathBuf {
-    file.with_file_name("events")
+fn sidecar_exists(path: &Path, preview_home: Option<&Path>) -> bool {
+    match preview_home {
+        Some(home) => super::discovery::preview_allowed(Some(home), path).unwrap_or(false),
+        None => path.exists(),
+    }
+}
+
+pub(super) fn openhands_events(
+    file: &Path,
+    preview_home: Option<&Path>,
+) -> std::io::Result<Option<std::path::PathBuf>> {
+    let directory = file.with_file_name("events");
+    match super::discovery::preview_allowed(preview_home, &directory) {
+        Ok(allowed) => Ok(allowed.then_some(directory)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) use openhands::event_name as openhands_event_name;

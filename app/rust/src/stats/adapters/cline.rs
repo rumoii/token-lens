@@ -32,6 +32,7 @@ pub(super) fn parse(
     file: &Path,
     bytes: &[u8],
     zone: &LocalZone,
+    preview_home: Option<&Path>,
     notes: &mut Value,
 ) -> Result<Vec<Value>> {
     let messages = json(bytes)?;
@@ -40,7 +41,7 @@ pub(super) fn parse(
     };
     let side = super::sidecar("cline", file).unwrap();
     let mut timeline = Vec::new();
-    if side.exists() {
+    if super::sidecar_exists(&side, preview_home) {
         let ui = match std::fs::read(side)
             .map_err(super::Error::from)
             .and_then(|b| json(&b))

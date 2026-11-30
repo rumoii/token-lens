@@ -732,6 +732,29 @@ struct InputReader<'a> {
 
 impl InputReader<'_> {
     fn read(&self, input: &Input<'_>, phases: &mut SyncPhases) -> Result<Loaded> {
+        match discovery::preview_allowed(self.preview, input.path) {
+            Ok(true) => {}
+            check => {
+                let anomaly = check.err().and_then(|error| {
+                    let optional = adapters::uses_sqlite(self.source, input.path)
+                        || adapters::optional_text_input(self.source)
+                        || self.source == "continue"
+                            && error.kind() == std::io::ErrorKind::NotFound;
+                    (!optional).then(|| {
+                        let error = Error::from(error);
+                        format!("read_failed: {} {} — {error}", self.source, input.file)
+                    })
+                });
+                let parsed = anomaly.is_some();
+                phases.parsed_files += usize::from(parsed);
+                return Ok(Loaded {
+                    output: None,
+                    anomaly,
+                    rejected: 0,
+                    parsed,
+                });
+            }
+        }
         if let Some(replay) = input.hit {
             let start = Instant::now();
             let (output, bytes) = self.ledger.cached_file(self.source, &input.file)?;
@@ -817,6 +840,7 @@ impl InputReader<'_> {
                 input.path,
                 zone_after.as_deref(),
                 self.revisions,
+                self.preview,
             );
             let elapsed = start.elapsed().as_nanos() as u64;
             phases.cache_read_ns += elapsed;
@@ -863,6 +887,8 @@ fn sync_profiled(
 ) -> Result<(Value, Value)> {
     let started = Instant::now();
     let log = crate::diagnostics::RuntimeLog::new(data, Some(home));
+    let preview_home = environment.preview.then(|| discovery::normalize(home));
+    let preview_home = preview_home.as_deref();
     // Take ownership before any fallible work. An error or unwind drops proofs.
     let mut executor = options.executor.take();
     if options.no_cache {
@@ -1038,6 +1064,7 @@ fn sync_profiled(
                                 path,
                                 zone_before.as_deref(),
                                 revisions,
+                                preview_home,
                             )
                         })
                         .flatten();
@@ -1084,7 +1111,7 @@ fn sync_profiled(
                     ledger: &ledger,
                     source: &source,
                     zone,
-                    preview: environment.preview.then_some(home),
+                    preview: preview_home,
                     revisions,
                     #[cfg(test)]
                     after_parse: options.after_parse,

@@ -1524,6 +1524,7 @@ fn reused_long_id_should_match_full_replay() {
             usage: Some(adapters::parser_rev("codex")),
             timing: adapters::timing_rev("codex"),
         },
+        None,
     )
     .unwrap();
     oracle

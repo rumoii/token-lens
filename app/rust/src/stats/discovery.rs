@@ -50,7 +50,7 @@ impl Environment {
     }
 }
 
-fn normalize(path: &Path) -> PathBuf {
+pub(super) fn normalize(path: &Path) -> PathBuf {
     #[cfg(windows)]
     let native = PathBuf::from(path.to_string_lossy().replace('/', "\\"));
     #[cfg(not(windows))]
@@ -140,31 +140,7 @@ impl<'a> Scan<'a> {
     }
 
     fn allowed(&self, path: &Path) -> io::Result<bool> {
-        let Some(home) = self.preview else {
-            return Ok(true);
-        };
-        let Ok(relative) = path.strip_prefix(home) else {
-            return Ok(false);
-        };
-        let mut current = home.to_path_buf();
-        if linked(&fs::symlink_metadata(&current)?) {
-            return Ok(false);
-        }
-        let mut parts = relative.components().peekable();
-        while let Some(part) = parts.next() {
-            let Component::Normal(name) = part else {
-                return Ok(false);
-            };
-            current.push(name);
-            let metadata = fs::symlink_metadata(&current)?;
-            if linked(&metadata) {
-                return Ok(false);
-            }
-            if parts.peek().is_some() && !metadata.is_dir() {
-                return Err(ErrorKind::NotADirectory.into());
-            }
-        }
-        Ok(true)
+        preview_allowed(self.preview, path)
     }
 
     fn dir_error(&mut self, path: &Path, error: io::Error) {
@@ -326,15 +302,46 @@ fn linked(metadata: &fs::Metadata) -> bool {
     }
 }
 
+pub(super) fn preview_allowed(home: Option<&Path>, path: &Path) -> io::Result<bool> {
+    home.map_or(Ok(true), |home| {
+        preview_metadata(home, path).map(|metadata| metadata.is_some())
+    })
+}
+
+// The root and candidate use the same normalization as discovery.
+pub(super) fn preview_metadata(home: &Path, path: &Path) -> io::Result<Option<fs::Metadata>> {
+    let Ok(relative) = path.strip_prefix(home) else {
+        return Ok(None);
+    };
+    let mut current = home.to_path_buf();
+    let mut metadata = fs::symlink_metadata(&current)?;
+    if linked(&metadata) {
+        return Ok(None);
+    }
+    let mut parts = relative.components().peekable();
+    while let Some(part) = parts.next() {
+        let Component::Normal(name) = part else {
+            return Ok(None);
+        };
+        current.push(name);
+        metadata = fs::symlink_metadata(&current)?;
+        if linked(&metadata) {
+            return Ok(None);
+        }
+        if parts.peek().is_some() && !metadata.is_dir() {
+            return Err(ErrorKind::NotADirectory.into());
+        }
+    }
+    Ok(Some(metadata))
+}
+
 pub(super) fn preview_allows_sqlite(home: &Path, path: &Path) -> bool {
     let home = normalize(home);
-    let environment = Environment::default().preview();
-    let scan = Scan::new(&home, &environment);
-    scan.allowed(path).unwrap_or(false)
+    preview_allowed(Some(&home), path).unwrap_or(false)
         && ["-wal", "-shm", "-journal"].iter().all(|suffix| {
             let mut name = path.as_os_str().to_owned();
             name.push(suffix);
-            match scan.allowed(Path::new(&name)) {
+            match preview_allowed(Some(&home), Path::new(&name)) {
                 Ok(allowed) => allowed,
                 Err(error) => error.kind() == ErrorKind::NotFound,
             }

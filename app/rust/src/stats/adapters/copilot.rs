@@ -1,4 +1,5 @@
 use super::super::{
+    discovery,
     jscompat::{normalize_timestamp, string, truthy, LocalZone},
     Result,
 };
@@ -13,8 +14,13 @@ pub(super) fn parse(
     identity: &str,
     file: &Path,
     zone: &LocalZone,
+    preview_home: Option<&Path>,
     notes: &mut Value,
 ) -> Result<Vec<Value>> {
+    let data_db = basename(identity) == "data.db";
+    if !data_db && preview_home.is_some_and(|home| !discovery::preview_allows_sqlite(home, file)) {
+        return Ok(Vec::new());
+    }
     let db = sqlite::open(file)?;
     let events = sqlite::table_exists(&db, "assistant_usage_events", notes)?;
     let sessions = sqlite::table_exists(&db, "sessions", notes)?;
@@ -26,9 +32,15 @@ pub(super) fn parse(
         .parent()
         .unwrap_or_else(|| Path::new("."))
         .join("session-store.db");
-    if basename(identity) == "data.db" && sibling.exists() {
+    if data_db && (preview_home.is_some() || sibling.exists()) {
         // The recursive Node call omits notes; failures still propagate to the parent file.
-        for record in parse("session-store.db", &sibling, zone, &mut json!({}))? {
+        for record in parse(
+            "session-store.db",
+            &sibling,
+            zone,
+            preview_home,
+            &mut json!({}),
+        )? {
             if record["kind"] == "event" && truthy(&record["observed_at"]) {
                 detailed.insert(string(&record["session_id"]));
             }

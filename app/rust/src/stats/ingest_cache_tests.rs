@@ -308,10 +308,18 @@ fn qwen_revisions() -> Revisions {
 
 impl Fixture {
     fn with_options(&self, options: SyncOptions) -> Value {
+        self.with_environment(&Environment::default(), options)
+    }
+
+    fn preview(&self, options: SyncOptions) -> Value {
+        self.with_environment(&Environment::default().preview(), options)
+    }
+
+    fn with_environment(&self, environment: &Environment, options: SyncOptions) -> Value {
         sync_profiled(
             &self.data,
             &self.home,
-            &Environment::default(),
+            environment,
             Clock::Fixed(1768478400000),
             &LocalZone::Fixed(0),
             &AtomicBool::new(false),
@@ -324,6 +332,248 @@ impl Fixture {
     fn rows(&self, sql: &str) -> Vec<Value> {
         super::super::ledger::rows(&self.ledger().db, sql, &[]).unwrap()
     }
+}
+
+const PREVIEW_GROK_PATH: &str = ".grok/sessions/p/ledger/updates.jsonl";
+const PREVIEW_GROK_LOG: &str = r#"{"timestamp":"2026-01-15T12:00:00Z","params":{"sessionId":"synthetic","update":{"sessionUpdate":"turn_completed","turnId":"turn","usage":{"inputTokens":10}}}}"#;
+const PREVIEW_MODEL: &str = "SELECT model FROM usage_records";
+const FINGERPRINT: &str = "SELECT fingerprint FROM ingest_files";
+
+fn preview_file_link(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    let result = std::os::unix::fs::symlink(target, link);
+    #[cfg(windows)]
+    let result = std::os::windows::fs::symlink_file(target, link);
+    #[cfg(windows)]
+    if let Err(error) = &result {
+        if error.raw_os_error() == Some(1314)
+            || error.kind() == std::io::ErrorKind::PermissionDenied
+        {
+            eprintln!("Skipping file symlink assertion for {link:?}: {error}");
+            return false;
+        }
+    }
+    result.unwrap();
+    true
+}
+
+fn outside_summary(main: &Path) -> PathBuf {
+    let root = main.ancestors().nth(6).unwrap();
+    root.join("outside/summary.json")
+}
+
+#[test]
+fn preview_scope_d1_fingerprint_ignores_external_sidecar_on_cold_warm_and_reread() {
+    let fixture = Fixture::new();
+    let main = fixture.file(PREVIEW_GROK_PATH, PREVIEW_GROK_LOG);
+    let sidecar = main.with_file_name("summary.json");
+    let outside = outside_summary(&main);
+    fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    fs::write(&outside, r#"{"current_model_id":"outside-mark"}"#).unwrap();
+    if !preview_file_link(&outside, &sidecar) {
+        return;
+    }
+    let ((cold, warm, forced), accesses) = fingerprint::observe(|| {
+        let cold = fixture.preview(SyncOptions::default());
+        fs::write(&outside, r#"{"current_model_id":"outside-changed-marker"}"#).unwrap();
+        let warm = fixture.preview(SyncOptions::default());
+        let forced = fixture.preview(SyncOptions::new(true));
+        (cold, warm, forced)
+    });
+    assert_eq!(cold["parsedFiles"], 1);
+    assert_eq!(
+        warm["skippedFiles"], 1,
+        "changing an external target invalidated the cache"
+    );
+    assert_eq!(forced["parsedFiles"], 1);
+    assert!(
+        !accesses.contains(&sidecar),
+        "fingerprinting followed the sidecar link"
+    );
+    assert_eq!(fixture.rows(PREVIEW_MODEL), [json!({"model":null})]);
+
+    let previous = fixture.rows(FINGERPRINT);
+    fs::remove_file(&sidecar).unwrap();
+    assert_eq!(fixture.preview(SyncOptions::default())["skippedFiles"], 1);
+    assert_eq!(fixture.rows(FINGERPRINT), previous);
+    for model in ["local-model", "different-local-model"] {
+        fs::write(&sidecar, json!({"current_model_id":model}).to_string()).unwrap();
+        assert_eq!(fixture.preview(SyncOptions::default())["parsedFiles"], 1);
+        assert_eq!(fixture.rows(PREVIEW_MODEL), [json!({"model":model})]);
+        assert_eq!(fixture.preview(SyncOptions::default())["skippedFiles"], 1);
+    }
+}
+
+#[test]
+fn preview_scope_d1_second_fingerprint_ignores_external_sidecar_changes() {
+    let fixture = Fixture::new();
+    let main = fixture.file(PREVIEW_GROK_PATH, PREVIEW_GROK_LOG);
+    let sidecar = main.with_file_name("summary.json");
+    let outside = outside_summary(&main);
+    fs::create_dir_all(outside.parent().unwrap()).unwrap();
+    fs::write(&outside, r#"{"current_model_id":"outside-mark"}"#).unwrap();
+    if !preview_file_link(&outside, &sidecar) {
+        return;
+    }
+    let (parsed, accesses) = fingerprint::observe(|| {
+        fixture.preview(SyncOptions {
+            after_parse: Some(|path| {
+                fs::write(
+                    outside_summary(path),
+                    "longer external content changed after parsing",
+                )
+                .unwrap()
+            }),
+            ..Default::default()
+        })
+    });
+    assert_eq!(parsed["parsedFiles"], 1);
+    assert_eq!(
+        fixture.rows(FINGERPRINT).len(),
+        1,
+        "the second fingerprint used external metadata"
+    );
+    assert!(
+        !accesses.contains(&sidecar),
+        "fingerprinting followed the sidecar link"
+    );
+    assert_eq!(fixture.preview(SyncOptions::default())["skippedFiles"], 1);
+}
+
+#[test]
+fn preview_scope_d1_fingerprint_does_not_enumerate_linked_openhands_events() {
+    let fixture = Fixture::new();
+    let main = fixture.file(
+        ".openhands/conversations/s/base_state.json",
+        r#"{"id":"s","agent":{"kind":"Agent"},"stats":{"usage_to_metrics":{}}}"#,
+    );
+    let events = main.with_file_name("events");
+    let outside = fixture.root.path().join("outside");
+    fs::create_dir_all(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &events).unwrap();
+    #[cfg(windows)]
+    {
+        let output = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(events.components().collect::<PathBuf>())
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    }
+    let ((cold, warm), accesses) = fingerprint::observe(|| {
+        let cold = fixture.preview(SyncOptions::default());
+        fs::write(outside.join("event-00000-aaaaaaaa.json"), "{}").unwrap();
+        let warm = fixture.preview(SyncOptions::default());
+        (cold, warm)
+    });
+    assert_eq!(cold["parsedFiles"], 1);
+    assert!(
+        !accesses.contains(&events),
+        "fingerprinting enumerated the linked directory"
+    );
+    assert_eq!(warm["skippedFiles"], 1);
+}
+
+#[test]
+fn preview_scope_d1_fingerprint_ignores_linked_openhands_event_metadata() {
+    let fixture = Fixture::new();
+    let main = fixture.file(
+        ".openhands/conversations/s/base_state.json",
+        r#"{"id":"s","agent":{"kind":"Agent"},"stats":{"usage_to_metrics":{}}}"#,
+    );
+    let events = main.with_file_name("events");
+    fs::create_dir(&events).unwrap();
+    let event = events.join("event-00000-aaaaaaaa.json");
+    let outside = fixture.root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let target = outside.join("event.json");
+    fs::write(&target, "{}").unwrap();
+    if !preview_file_link(&target, &event) {
+        return;
+    }
+    let ((cold, warm), accesses) = fingerprint::observe(|| {
+        let cold = fixture.preview(SyncOptions::default());
+        fs::write(&target, r#"{"outside-marker":true}"#).unwrap();
+        let warm = fixture.preview(SyncOptions::default());
+        (cold, warm)
+    });
+    assert_eq!(cold["parsedFiles"], 1);
+    assert!(accesses.contains(&events));
+    assert!(
+        !accesses.contains(&event),
+        "fingerprinting followed the event link"
+    );
+    assert_eq!(warm["skippedFiles"], 1);
+    fs::remove_file(&event).unwrap();
+    assert_eq!(fixture.preview(SyncOptions::default())["skippedFiles"], 1);
+    fs::write(&event, "{}").unwrap();
+    assert_eq!(fixture.preview(SyncOptions::default())["parsedFiles"], 1);
+}
+
+#[test]
+fn preview_scope_d1_rechecks_main_after_discovery() {
+    let fixture = Fixture::new();
+    let main = fixture.file(QWEN_PATH, QWEN);
+    let outside = fixture.root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    let target = outside.join("usage.jsonl");
+    fs::write(
+        &target,
+        QWEN.replace("qwen3-coder", "external-model-marker"),
+    )
+    .unwrap();
+    let link = outside.join("link.jsonl");
+    if !preview_file_link(&target, &link) {
+        return;
+    }
+    assert_eq!(fixture.preview(SyncOptions::default())["parsedFiles"], 1);
+    let mut replace = |event: Progress<'_>| {
+        if matches!(event, Progress::Discovered { .. }) {
+            fs::remove_file(&main).unwrap();
+            fs::rename(&link, &main).unwrap();
+        }
+    };
+    let (result, accesses) = fingerprint::observe(|| {
+        fixture.preview(SyncOptions {
+            progress: Some(&mut replace),
+            ..Default::default()
+        })
+    });
+    assert_eq!(result["parsedFiles"], 0);
+    assert_eq!(result["cachedFiles"], 0);
+    assert!(!accesses.contains(&main));
+    assert!(fixture.rows(FINGERPRINT).is_empty());
+    assert_eq!(
+        fixture.rows(PREVIEW_MODEL),
+        [json!({"model":"qwen3-coder"})]
+    );
+}
+
+#[test]
+fn preview_scope_d1_old_fingerprint_and_payload_miss_once() {
+    let fixture = Fixture::new();
+    fixture.file(QWEN_PATH, QWEN);
+    assert_eq!(fixture.run(0)["parsedFiles"], 1);
+    let old = fixture.rows(FINGERPRINT);
+    fixture.ledger().db.execute(
+        "UPDATE ingest_files SET fingerprint=replace(fingerprint,';stable',';ordered'),
+         payload=CAST(json_set(CAST(payload AS TEXT), '$.records[0].model', 'old-cache-marker') AS BLOB)",
+        [],
+    ).unwrap();
+    let first = fixture.preview(SyncOptions::default());
+    assert_eq!(
+        first["parsedFiles"], 1,
+        "preview matched the old fingerprint"
+    );
+    assert_eq!(first["cachedFiles"], 0);
+    assert_eq!(
+        fixture.rows(PREVIEW_MODEL),
+        [json!({"model":"qwen3-coder"})]
+    );
+    assert_ne!(fixture.rows(FINGERPRINT), old);
+    assert_eq!(fixture.preview(SyncOptions::default())["skippedFiles"], 1);
 }
 
 #[test]

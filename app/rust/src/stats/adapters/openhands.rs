@@ -1,4 +1,5 @@
 use super::super::{
+    discovery,
     jscompat::{self, LocalZone},
     Result,
 };
@@ -28,6 +29,7 @@ pub(super) fn parse(
     file: &Path,
     bytes: &[u8],
     zone: &LocalZone,
+    preview_home: Option<&Path>,
     notes: &mut Value,
 ) -> Result<Vec<Value>> {
     let raw = JsJson::parse(&String::from_utf8_lossy(bytes)).map_err(super::Error)?;
@@ -44,18 +46,25 @@ pub(super) fn parse(
         return Ok(vec![]);
     };
     let mut times: HashMap<String, String> = HashMap::new();
-    let events = super::openhands_events(file);
-    match std::fs::read_dir(events) {
+    let entries = super::openhands_events(file, preview_home)?
+        .map(std::fs::read_dir)
+        .transpose();
+    match entries {
+        Ok(None) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
-        Ok(entries) => {
+        Ok(Some(entries)) => {
             let mut entries = entries.collect::<std::io::Result<Vec<_>>>()?;
             entries.sort_by_key(|e| e.file_name());
             for entry in entries {
                 if !event_name(&entry.file_name().to_string_lossy()) {
                     continue;
                 }
-                let bytes = std::fs::read(entry.path())?;
+                let path = entry.path();
+                if !discovery::preview_allowed(preview_home, &path)? {
+                    continue;
+                }
+                let bytes = std::fs::read(path)?;
                 let v = match json(&bytes) {
                     Ok(v) if v.is_object() => v,
                     _ => {

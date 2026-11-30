@@ -151,7 +151,7 @@ D3 的 Node 对拍基线仍为 v5。桌面版增加独立的 `usage_timings`，�
 | `ingest_pending_sources` | 一个来源开始逐文件提交前写入，整个来源处理完后清除；进程中断后，即使剩余文件全部命中，下一轮也按原顺序重新处理这个来源。 |
 | `ingest_run_files` | 主键 `run_id`（关联 `ingest_runs.id`），记录该次运行的 `parsed_files`、`cached_files`、`skipped_files`，与运行结果一起提交。 |
 
-命中要求以下各项都与缓存一致：文件身份路径、大小、系统给出的最高精度修改时间、全部旁文件的路径和状态（含“不存在”）、该来源的 `PARSER_REV` 和 `TIMING_REV`、解析时区身份、缓存格式版本（当前为 1）。有任何一项缺失或不同就重新解析。旁文件：Grok 与 `updates.jsonl` 同级的 `summary.json`；Cline（含 Roo）与 `api_conversation_history.json` 同级的 `ui_messages.json`；CodeBuddy 桌面 JSON 主文件上两级目录的 `index.json`；OpenHands `base_state.json` 同级 `events/` 下按适配器规则匹配的事件文件（按文件名排序）。时区身份在 Windows 上取系统动态时区 ID、偏差和夏令时规则，其他平台取系统时区身份和本机时区规则文件的状态；时区变化让全部普通文件的缓存失效。
+命中要求以下各项都与缓存一致：文件身份路径、大小、系统给出的最高精度修改时间、全部旁文件的路径和状态（含“不存在”）、该来源的 `PARSER_REV` 和 `TIMING_REV`、解析时区身份、缓存格式版本。有任何一项缺失或不同就重新解析。正式模式用格式 1，预览用格式 2，旧预览缓存首次同步时失配并回源重读。旁文件包括 Grok 与 `updates.jsonl` 同级的 `summary.json`、Cline（含 Roo）与 `api_conversation_history.json` 同级的 `ui_messages.json`、CodeBuddy 桌面 JSON 主文件上两级目录的 `index.json`，以及 OpenHands `base_state.json` 同级 `events/` 下按适配器规则匹配的事件文件（按文件名排序）。时区身份在 Windows 上取系统动态时区 ID、偏差和夏令时规则，其他平台取系统时区身份和本机时区规则文件的状态，时区变化让全部普通文件的缓存失效。
 
 SQLite 来源（hermes、cursor 数据库、opencode、kilo、goose、zed、copilot、mimo、minimax、zcode、anythingllm、antigravity）每轮实时读取并 settle，因为已提交数据可能只在 WAL 里。Copilot 的 `session-store.db` 和 Antigravity 的 `conversation_summaries.db` 同样每轮实时读取。Cursor 的 CSV 是普通文件，参与缓存。
 
@@ -210,7 +210,8 @@ SQLite 来源（hermes、cursor 数据库、opencode、kilo、goose、zed、copi
 ## 数据目录与采集
 
 - 统计账本：`<预览目录>/ledger.db`，锁文件是同目录的 `sync-lock.db`。预览目录沿用新闻用的规则（`TOKEN_LENS_PREVIEW_DATA_DIR` 或应用支持目录），D3 不读旧版的数据目录变量。
-- 日志根目录：默认取系统用户目录，`APPDATA`、`LOCALAPPDATA`、`XDG_DATA_HOME` 和各客户端自己的覆盖变量按旧版规则读取。为了测试和对拍，可以用 `TOKEN_LENS_PREVIEW_HOME`（FFI 的 `logsHome`）指向别的根目录；这时所有发现路径都从这个根推出，上述变量一律忽略，预览扫描也不跟随指向根外的符号链接和 Windows reparse point（`discovery.rs` 的 `Environment::preview`、`Scan::allowed`）。测试一律使用合成的根目录。
+- 日志根目录默认取系统用户目录，`APPDATA`、`LOCALAPPDATA`、`XDG_DATA_HOME` 和各客户端自己的覆盖变量按旧版规则读取。为了测试和对拍，可以用 `TOKEN_LENS_PREVIEW_HOME`（FFI 的 `logsHome`）指定预览根。预览发现路径由该根推出，上述变量一律忽略。测试一律使用合成的根目录。
+- 预览从根到末端逐组件检查路径，拒绝符号链接和 Windows reparse point。发现、解析和解析前后两次计算指纹时，都检查各自访问的主日志、E5 所列的旁文件、OpenHands 的事件目录与每个匹配事件。被拒绝的主日志跳过，被拒绝的旁文件或事件按缺失处理。Copilot 打开 `session-store.db` 时也检查 `-wal`、`-shm`、`-journal`，沿用 Antigravity 检查旁库的规则。逐组件检查与按路径打开之间仍可能发生并发替换。
 - 发现问题：目录不存在时安静跳过；目录存在但打不开时，按来源记 `permission_denied`（拒绝访问）或 `io_errors`（其他 I/O 错误）；目录项读不了时记 `unreadable_entries`，其余目录项照常扫描。`StatsDiscovery` 和 `StatsSources` 新增可选字段 `discovery_issues`（每项含 `source` 和这三个计数）。同步把它们存进现有 `ingest_runs.counts`，键为 `discovery.<source>.<kind>`，不改表结构；旧运行记录没有这些键时读作空列表。
 - 采集时机照旧：窗口打开后采集一次，开着时每 5 分钟一次，另有手动同步；撞上锁就跳过这一次。来源页另有“重新读取全部日志”（trigger 记为 `reread`），走同一套冲突、重试和刷新路径，只是不看文件缓存。关窗就停止采集，进行中的事务回滚，已经提交的文件保留。
 - 读取客户端日志只读；外部 SQLite 不做 checkpoint，也不加 `immutable`。

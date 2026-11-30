@@ -22,11 +22,12 @@ pub(super) fn parse(
     file: &Path,
     bytes: &[u8],
     zone: &LocalZone,
+    preview_home: Option<&Path>,
     notes: &mut Value,
 ) -> Result<Vec<Value>> {
     let summary = super::sidecar("grok", file).unwrap();
     let mut model = None;
-    if summary.exists() {
+    if super::sidecar_exists(&summary, preview_home) {
         match std::fs::read(summary)
             .map_err(super::Error::from)
             .and_then(|b| json(&b))

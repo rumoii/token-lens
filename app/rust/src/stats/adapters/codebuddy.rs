@@ -143,6 +143,7 @@ pub(super) fn parse(
     file: &Path,
     bytes: &[u8],
     zone: &LocalZone,
+    preview_home: Option<&Path>,
     notes: &mut Value,
 ) -> Result<Vec<Value>> {
     let mut out = Vec::new();
@@ -154,7 +155,7 @@ pub(super) fn parse(
         let session = parent_name(identity);
         let mut model = Value::Null;
         let metadata = super::sidecar("codebuddy", file).unwrap();
-        if metadata.exists() {
+        if super::sidecar_exists(&metadata, preview_home) {
             match std::fs::read(metadata)
                 .map_err(super::Error::from)
                 .and_then(|b| json(&b))
