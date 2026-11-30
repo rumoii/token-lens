@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:token_lens_app/app_shell.dart';
 import 'package:token_lens_app/l10n/app_strings.dart';
+import 'package:token_lens_app/main.dart';
+import 'package:token_lens_app/news_gateway.dart';
 import 'package:token_lens_app/src/rust/api/diagnostics.dart' as diagnostics;
 import 'package:token_lens_app/src/rust/api/stats.dart' as native;
 import 'package:token_lens_app/src/rust/frb_generated.dart';
@@ -14,6 +16,8 @@ import 'package:token_lens_app/startup_failure_page.dart';
 import 'package:token_lens_app/stats/theme/palette.dart';
 import 'package:token_lens_app/stats/widgets/primitives.dart';
 import 'package:token_lens_app/stats/widgets/sidebar.dart';
+
+import 'support/fake_news_gateway.dart';
 
 const _exportPath = 'downloads/token-lens-diagnostics-20261120-093100.txt';
 
@@ -52,6 +56,7 @@ LensButton button(WidgetTester tester, String label) =>
 void main() {
   test('real FFI startup errors drive the ledger-free export', () async {
     await RustLib.init();
+    addTearDown(RustLib.dispose);
     final root = await Directory.systemTemp.createTemp('token-lens-s6a-');
     addTearDown(() => root.delete(recursive: true));
     String path(String name) => '${root.path}${Platform.pathSeparator}$name';
@@ -80,6 +85,81 @@ void main() {
     expect(text, isNot(contains(root.path)));
     expect(await ledger.readAsString(), 'not a ledger');
   });
+
+  for (final (scenario, savedPreferences, refreshCalls) in [
+    ('default preferences', null, 0),
+    ('completed onboarding', '{"onboarded":true,"newsEnabled":true}', 1),
+    ('news disabled', '{"onboarded":true,"newsEnabled":false}', 0),
+  ]) {
+    testWidgets('real app with a corrupt ledger and $scenario', (tester) async {
+      tester.view.physicalSize = const Size(1180, 820);
+      tester.view.devicePixelRatio = 1;
+      tester.binding.platformDispatcher.localeTestValue = const Locale('en');
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.binding.platformDispatcher.clearLocaleTestValue);
+      await tester.runAsync(() async {
+        final root = await Directory.systemTemp.createTemp('token-lens-p1b-');
+        addTearDown(() => root.delete(recursive: true));
+        addTearDown(RustLib.dispose);
+        final data = await Directory('${root.path}/data').create();
+        final home = await Directory('${root.path}/home').create();
+        final ledger = await File('${data.path}/ledger.db')
+            .writeAsString('not a ledger');
+        if (savedPreferences != null) {
+          await File('${data.path}/ui-preferences.json')
+              .writeAsString(savedPreferences);
+        }
+        final news = FakeNewsGateway(
+          cached: const NewsSnapshot(sources: [hnSource]),
+        );
+        try {
+          await tester.pumpWidget(
+            TokenLensApp.test(
+              dataDir: data.path,
+              logsHome: home.path,
+              newsFactory: (_) async => news,
+            ),
+          );
+          final failure = find.text('The usage ledger is damaged');
+          final elapsed = Stopwatch()..start();
+          while (failure.evaluate().isEmpty &&
+              elapsed.elapsed < const Duration(seconds: 5)) {
+            await Future<void>.delayed(const Duration(milliseconds: 10));
+            await tester.pump();
+          }
+          await tester.pumpAndSettle();
+          expect(failure, findsOneWidget);
+          expect(button(tester, 'Export diagnostics').onPressed, isNotNull);
+          await tester.binding.handleRequestAppExit();
+          final logs = await Directory('${data.path}/logs')
+              .list()
+              .where((entry) => entry is File)
+              .cast<File>()
+              .toList();
+          final log = (await Future.wait(
+            logs.map((file) => file.readAsString()),
+          )).join('\n');
+          expect(log, contains(' INFO app start'));
+          expect(log, isNot(contains(' INFO sync start trigger=')));
+          expect(await ledger.readAsString(), 'not a ledger');
+          expect(news.refreshCalls, refreshCalls);
+          final enabled = refreshCalls > 0;
+          expect(
+            find.text('AI news still works.'),
+            enabled ? findsOneWidget : findsNothing,
+          );
+          final nav = find.byKey(const Key('nav-news'));
+          expect(
+            tester.getSemantics(nav).flagsCollection.isEnabled.toBoolOrNull(),
+            enabled,
+          );
+        } finally {
+          await tester.pumpWidget(const SizedBox());
+        }
+      });
+    });
+  }
 
   final cases = [
     (

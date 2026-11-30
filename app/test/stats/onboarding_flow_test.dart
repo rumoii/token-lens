@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:token_lens_app/l10n/app_strings.dart';
+import 'package:token_lens_app/news_controller.dart';
+import 'package:token_lens_app/news_gateway.dart';
 import 'package:token_lens_app/stats/onboarding_page.dart';
 import 'package:token_lens_app/stats/preferences.dart';
 import 'package:token_lens_app/stats/theme/palette.dart';
@@ -13,6 +15,7 @@ import 'package:token_lens_app/stats/widgets/settings_display.dart';
 import 'package:token_lens_app/stats_controller.dart';
 import 'package:token_lens_app/stats_gateway.dart';
 
+import '../support/fake_news_gateway.dart';
 import 'demo_visual_support.dart'
     show loadSystemFonts, requireWindowsLayoutFonts;
 import 'fake_gateway.dart';
@@ -24,6 +27,9 @@ class OnboardingGateway extends FakeStatsGateway
   }
   final scans = <bool>[];
   final summaries = <StatsFilter>[];
+  bool firstSummaryFails = false;
+  Completer<void>? firstSummaryBarrier;
+  int startupSyncs = 0;
   List<StatsDiscoveredSource> found = const [
     StatsDiscoveredSource(source: 'codex', files: 2),
     StatsDiscoveredSource(source: 'claude', files: 3),
@@ -55,8 +61,12 @@ class OnboardingGateway extends FakeStatsGateway
   }
 
   @override
-  Future<StatsSummary> summary(StatsFilter filter) {
+  Future<StatsSummary> summary(StatsFilter filter) async {
     summaries.add(filter);
+    if (summaries.length == 1 && filter.from == null && filter.to == null) {
+      if (firstSummaryFails) throw StateError('fixture summary offline');
+      await firstSummaryBarrier?.future;
+    }
     return super.summary(filter);
   }
 
@@ -95,7 +105,8 @@ class OnboardingGateway extends FakeStatsGateway
 
   @override
   Future<StatsSync> sync({String trigger = 'manual'}) async {
-    final result = await super.sync();
+    if (trigger == 'startup') startupSyncs++;
+    final result = await super.sync(trigger: trigger);
     empty = false;
     return result;
   }
@@ -147,13 +158,24 @@ StatsController own(
   OnboardingGateway gateway, {
   PreferencesStore? store,
   UiPreferences preferences = const UiPreferences(),
+  NewsController? news,
 }) {
   final c = StatsController(
     gateway,
     store: store,
     preferences: preferences,
+    news: news,
     clock: () => demoNow,
   );
+  addTearDown(c.dispose);
+  return c;
+}
+
+FakeNewsGateway startupNews() =>
+    FakeNewsGateway(cached: const NewsSnapshot(sources: [hnSource]));
+
+NewsController ownNews(WidgetTester tester, FakeNewsGateway gateway) {
+  final c = NewsController(gateway, now: tester.binding.clock.now);
   addTearDown(c.dispose);
   return c;
 }
@@ -420,21 +442,87 @@ void main() {
     expect(g.summaries.single.to, isNull);
     expect(g.syncs, 0);
   });
-  testWidgets('gate 已引导不读取；有数据或首次读取失败直接进入应用', (tester) async {
-    for (final scenario in ['onboarded', 'records', 'failure']) {
-      final g = OnboardingGateway()..empty = scenario != 'records';
-      if (scenario == 'failure') g.failure = 'fixture summary offline';
+  for (final (scenario, onboarded) in [('已完成引导', true), ('非空旧账本', false)]) {
+    testWidgets('$scenario 直接进入应用并启动同步和新闻', (tester) async {
+      final g = OnboardingGateway()..empty = onboarded;
+      final news = startupNews();
+      final newsController = ownNews(tester, news);
       final c = own(
         g,
-        preferences: UiPreferences(onboarded: scenario == 'onboarded'),
+        preferences: UiPreferences(
+          onboarded: onboarded,
+          autoCheckUpdates: false,
+        ),
+        news: newsController,
       );
-      await mount(tester, c);
-      expect(find.text('application shell'), findsOneWidget, reason: scenario);
-      expect(find.text('欢迎使用 Token Lens'), findsNothing);
-      expect(g.scans, isEmpty);
-      if (scenario == 'onboarded') expect(g.summaries, isEmpty);
-      await tester.pumpWidget(const SizedBox());
-    }
+      try {
+        await mount(tester, c);
+        expect(find.text('application shell'), findsOneWidget);
+        expect(find.text('欢迎使用 Token Lens'), findsNothing);
+        expect(g.scans, isEmpty);
+        expect(g.summaries, hasLength(onboarded ? 0 : 1));
+        await c.start();
+        await tester.pumpAndSettle();
+        expect((g.startupSyncs, g.syncs, news.refreshCalls), (1, 1, 1));
+        expect(c.preferences.onboarded, onboarded);
+      } finally {
+        await Future.wait([c.shutdown(), newsController.shutdown()]);
+      }
+    });
+  }
+  for (final (scenario, firstSummaryFails) in [
+    ('正常空账本', false),
+    ('仅首次摘要失败', true),
+  ]) {
+    testWidgets('$scenario 等待用户开始后才同步', (tester) async {
+      final g = OnboardingGateway()..firstSummaryFails = firstSummaryFails;
+      final news = startupNews();
+      final newsController = ownNews(tester, news);
+      final c = own(g, news: newsController);
+      try {
+        final started = c.start();
+        await mount(tester, c);
+        await started;
+        expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
+        expect(find.text('欢迎使用 Token Lens'), findsOneWidget);
+        expect(find.text('application shell'), findsNothing);
+        expect(g.scans, [false]);
+        await tester.pump(const Duration(minutes: 31));
+        expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
+        if (firstSummaryFails) {
+          await tester.tap(find.text('只用本地统计，不刷 AI 热点'));
+          await tester.pumpAndSettle();
+        }
+        await click(tester, '开始统计');
+        expect(
+          (g.startupSyncs, g.syncs, news.refreshCalls),
+          (0, 1, firstSummaryFails ? 0 : 1),
+        );
+        expect(find.text('统计好了'), findsOneWidget);
+      } finally {
+        await Future.wait([c.shutdown(), newsController.shutdown()]);
+      }
+    });
+  }
+  testWidgets('等待首次摘要时关闭，迟到的非空结果不启动同步或新闻', (tester) async {
+    final barrier = Completer<void>();
+    final g = OnboardingGateway()
+      ..empty = false
+      ..firstSummaryBarrier = barrier;
+    final news = startupNews();
+    final c = own(g, news: ownNews(tester, news));
+    final started = c.start();
+    await mount(tester, c);
+    expect(find.byKey(const Key('onboarding-loading')), findsOneWidget);
+    expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
+    final closed = c.shutdown();
+    barrier.complete();
+    await started;
+    await closed;
+    await tester.pump(const Duration(minutes: 31));
+    expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
+    expect(g.scans, isEmpty);
+    expect(find.byKey(const Key('onboarding-loading')), findsOneWidget);
   });
   for (final dark in [false, true]) {
     testWidgets('gate 首次读取中主题背景且两页均不闪出 dark=$dark', (tester) async {

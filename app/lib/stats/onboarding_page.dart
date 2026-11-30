@@ -22,20 +22,21 @@ class StatsOnboardingGate extends StatelessWidget {
     animation: controller,
     builder: (context, _) {
       if (controller.preferences.onboarded) return child;
-      return FutureBuilder<bool>(
+      return FutureBuilder<bool?>(
         key: ObjectKey(controller),
         future: controller.onboardingRequired(),
         builder: (context, snapshot) {
-          if (snapshot.connectionState != ConnectionState.done) {
+          if (snapshot.connectionState != ConnectionState.done ||
+              (!snapshot.hasData && !snapshot.hasError)) {
             return ColoredBox(
               key: const Key('onboarding-loading'),
               color: LensPalette.of(context)['surface-0'],
               child: const SizedBox.expand(),
             );
           }
-          return snapshot.data == true
-              ? _OnboardingPage(controller: controller)
-              : child;
+          return snapshot.data == false
+              ? child
+              : _OnboardingPage(controller: controller);
         },
       );
     },

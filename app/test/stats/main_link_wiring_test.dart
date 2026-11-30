@@ -64,14 +64,11 @@ void main() {
         await tester.pump();
       }
       expect(find.byType(NewsPage), findsNothing);
+      expect(shell.statsController!.preferences.onboarded, isFalse);
       expect(
         newsController.lastRefreshMs,
         cachedAt,
-        reason: 'main must start news even when the statistics page is visible',
-      );
-      expect(
-        await File('lib/main.dart').readAsString(),
-        contains('unawaited(controller.start())'),
+        reason: 'Startup can load the local news cache before onboarding',
       );
       expect(shell.openLink, isNotNull);
       expect(shell.openLink, same((shell.news as NewsPage).openLink));

@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_shell.dart';
 import 'news_controller.dart';
+import 'news_gateway.dart';
 import 'news_page.dart';
 import 'rust_gateway.dart';
 import 'startup_failure.dart';
@@ -66,10 +67,27 @@ void main(List<String> args) {
 }
 
 class TokenLensApp extends StatefulWidget {
-  const TokenLensApp({super.key, this.executableVersion, this.miniPlatform});
+  const TokenLensApp({super.key, this.executableVersion, this.miniPlatform})
+    : _previewDataDir = null,
+      _previewLogsHome = null,
+      _createNewsGateway = null;
+
+  @visibleForTesting
+  const TokenLensApp.test({
+    super.key,
+    required String dataDir,
+    required String logsHome,
+    required Future<NewsGateway> Function(String dataDir) newsFactory,
+  }) : executableVersion = null,
+       miniPlatform = null,
+       _previewDataDir = dataDir,
+       _previewLogsHome = logsHome,
+       _createNewsGateway = newsFactory;
 
   final String? executableVersion;
   final MiniWindowPlatform? miniPlatform;
+  final String? _previewDataDir, _previewLogsHome;
+  final Future<NewsGateway> Function(String dataDir)? _createNewsGateway;
 
   @override
   State<TokenLensApp> createState() => _TokenLensAppState();
@@ -88,7 +106,13 @@ class _TokenLensAppState extends State<TokenLensApp>
   bool _closing = false;
   String? _dataDir, _logDirectory, _buildInfo;
   String? _runtimeData;
+  String? get _logsHome =>
+      widget._previewLogsHome ??
+      Platform.environment['TOKEN_LENS_PREVIEW_HOME'];
   UiPreferences _preferences = const UiPreferences();
+  bool get _failureNewsEnabled =>
+      _preferences.onboarded && _preferences.newsEnabled;
+
   void _statsChanged() {
     if (mounted && !_closing) setState(() {});
   }
@@ -103,8 +127,10 @@ class _TokenLensAppState extends State<TokenLensApp>
 
   Future<void> _initialize() async {
     try {
-      final override = Platform.environment['TOKEN_LENS_PREVIEW_DATA_DIR'];
-      final logsHome = Platform.environment['TOKEN_LENS_PREVIEW_HOME'];
+      final override =
+          widget._previewDataDir ??
+          Platform.environment['TOKEN_LENS_PREVIEW_DATA_DIR'];
+      final logsHome = _logsHome;
       if (kDebugMode &&
           (override == null ||
               override.trim().isEmpty ||
@@ -150,11 +176,13 @@ class _TokenLensAppState extends State<TokenLensApp>
       final preferences = await preferenceStore.read();
       if (!mounted || _closing) return;
       setState(() => _preferences = preferences);
-      final client = await native.NewsClient.newInstance(dataDir: dataDir);
-      final controller = NewsController(
-        RustNewsGateway(client),
-        enabled: preferences.newsEnabled,
-      );
+      final createNewsGateway = widget._createNewsGateway;
+      final newsGateway = createNewsGateway == null
+          ? RustNewsGateway(
+              await native.NewsClient.newInstance(dataDir: dataDir),
+            )
+          : await createNewsGateway(dataDir);
+      final controller = NewsController(newsGateway, enabled: false);
       StatsController? statsController;
       try {
         final statsClient = await stats.StatsClient.newInstance(
@@ -205,14 +233,23 @@ class _TokenLensAppState extends State<TokenLensApp>
           );
         }
       });
-      if (statsController == null) unawaited(controller.start());
-      statsController?.addListener(_statsChanged);
+      if (statsController == null) {
+        if (_failureNewsEnabled) unawaited(controller.setEnabled(true));
+        return;
+      }
+      statsController.addListener(_statsChanged);
       try {
-        await _miniWindow?.restorePill();
+        if (_miniWindow case final window? when preferences.mini.pill) {
+          if ((await statsController.onboardingRequired()) == false &&
+              mounted &&
+              !_closing) {
+            await window.restorePill();
+          }
+        }
       } catch (error, stack) {
         _runtimeErrors.report(error, stack);
       }
-      if (statsController != null) unawaited(statsController.start());
+      if (mounted && !_closing) unawaited(statsController.start());
     } catch (error, stack) {
       await _showStartupFailure(parseStartupFailure(error), error, stack);
     }
@@ -283,7 +320,7 @@ class _TokenLensAppState extends State<TokenLensApp>
     }
     return diagnostics.exportStartupDiagnostics(
       dataDir: dataDir,
-      logsHome: Platform.environment['TOKEN_LENS_PREVIEW_HOME'],
+      logsHome: _logsHome,
       directory: downloads?.path ?? '$dataDir${Platform.pathSeparator}exports',
       errorCode: failure.code.wire,
       message: failure.message,
@@ -308,7 +345,7 @@ class _TokenLensAppState extends State<TokenLensApp>
     appDirectory: File(Platform.resolvedExecutable).parent.path,
     openLink: _openLink,
     onClose: full ? _close : null,
-    newsEnabled: !full && _preferences.newsEnabled,
+    newsEnabled: !full && _failureNewsEnabled,
   );
 
   Future<AppExitResponse> _exit() async {
@@ -332,10 +369,7 @@ class _TokenLensAppState extends State<TokenLensApp>
     if (_runtimeData case final dataDir?) {
       try {
         await writeRuntimeEvent(
-          () => diagnostics.runtimeExit(
-            dataDir: dataDir,
-            logsHome: Platform.environment['TOKEN_LENS_PREVIEW_HOME'],
-          ),
+          () => diagnostics.runtimeExit(dataDir: dataDir, logsHome: _logsHome),
         );
       } catch (_) {
         /* Exit remains available after an FFI failure. */
@@ -419,7 +453,9 @@ class _TokenLensAppState extends State<TokenLensApp>
                     ? null
                     : _failureCard(_statsFailure!, strings, full: false),
                 news: NewsPage(controller: _controller!, openLink: _openLink),
-                newsEnabled: prefs.newsEnabled,
+                newsEnabled: _statsFailure == null
+                    ? prefs.newsEnabled
+                    : _failureNewsEnabled,
                 sidebarSpacing: prefs.spacing,
                 newsListenable: _controller,
                 newsUnread: () => _controller?.totalUnread ?? 0,

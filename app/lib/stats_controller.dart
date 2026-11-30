@@ -12,6 +12,7 @@ import 'stats/logic/pricing_update.dart';
 import 'stats/logic/tools.dart';
 import 'stats/preferences.dart';
 import 'news_controller.dart';
+import 'runtime_errors.dart';
 import 'update/update_check.dart';
 import 'update/update_controller.dart';
 
@@ -338,24 +339,34 @@ class StatsController extends ChangeNotifier {
   Timer? _timer, _conflictTimer;
   String? _syncTrigger;
   Future<void>? _sync, _shutdown, _statusRead;
-  Future<bool>? _onboardingRequired;
+  Future<bool?>? _onboardingRequired;
   final _reads = <Future<void>>{};
   void _notify() {
     if (!_closed && !_disposed) notifyListeners();
   }
 
-  // Keep the initial verdict for both startup sync and the onboarding gate.
-  Future<bool> onboardingRequired() =>
+  // Share the initial verdict across startup. Null means shutdown interrupted it.
+  Future<bool?> onboardingRequired() =>
       _onboardingRequired ??= _readOnboardingRequired();
 
-  Future<bool> _readOnboardingRequired() async {
-    if (_closed || preferences.onboarded) return false;
+  Future<bool?> _readOnboardingRequired() async {
+    if (_closed) return null;
+    if (preferences.onboarded) return false;
     try {
       final summary = await gateway.summary(const StatsFilter());
-      return summary.totals.recordCount == 0;
-    } catch (_) {
-      // Preserve the existing fallback to the main application on read failure.
-      return false;
+      return _closed ? null : summary.totals.recordCount <= 0;
+    } catch (error, stack) {
+      if (_closed) return null;
+      unawaited(
+        writeRuntimeEvent(
+          () => gateway.logError(
+            'onboarding-summary',
+            error.toString(),
+            stack.toString(),
+          ),
+        ),
+      );
+      return true;
     }
   }
 
@@ -369,18 +380,15 @@ class StatsController extends ChangeNotifier {
     );
     final onboarding = onboardingRequired();
     _applyNewsPreference();
-    if (news != null) {
-      if (preferences.newsEnabled) unawaited(news!.load());
-      unawaited(
-        onboarding.then((required) {
-          if (required || _closed) return;
-          _newsReady = true;
-          _applyNewsPreference();
-        }),
-      );
+    if (preferences.newsEnabled) unawaited(news?.load());
+    final loading = _load();
+    final canStart = (await onboarding) == false;
+    if (canStart && !_closed) {
+      _newsReady = true;
+      _applyNewsPreference();
     }
-    await _load();
-    if (await onboarding || _closed) return;
+    await loading;
+    if (!canStart || _closed) return;
     _startSyncTimer();
     await sync(trigger: 'startup');
   }
