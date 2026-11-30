@@ -702,6 +702,21 @@ final class EnglishStrings extends AppStrings {
       'Shown in the sidebar and refreshed every 30 minutes while the app is open. Turn this off to stop fetching news.';
 
   @override
+  String get newsDisabledSaveFailed =>
+      "This setting wasn't saved. AI news has stopped for now, but it may refresh again the next time you open Token Lens.";
+
+  @override
+  String get newsEnabledSaveFailed =>
+      "This setting wasn't saved. AI news is on for now, but it may be off again the next time you open Token Lens.";
+
+  @override
+  String get newsPreferenceSaving => 'Saving…';
+
+  @override
+  String get onboardingNewsSaveFailed =>
+      'Your "Local statistics only" choice wasn\'t saved, so counting hasn\'t started. Click "Start counting" again. If it keeps failing, check that the data folder is writable.';
+
+  @override
   String get localStatisticsOnly => 'Local statistics only, no AI news';
 
   @override

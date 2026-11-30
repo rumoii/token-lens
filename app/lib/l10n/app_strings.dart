@@ -283,6 +283,10 @@ abstract class AppStrings {
   String get monday;
   String get sunday;
   String get newsPreferenceHint;
+  String get newsDisabledSaveFailed;
+  String get newsEnabledSaveFailed;
+  String get newsPreferenceSaving;
+  String get onboardingNewsSaveFailed;
   String get localStatisticsOnly;
   String get localStatisticsOnlyHint;
   String get aiNews;

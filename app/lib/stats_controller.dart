@@ -133,6 +133,10 @@ class StatsController extends ChangeNotifier {
   StatsPeriod get period => _period.withWeekStart(preferences.weekStartsOn);
   final NewsController? news;
   bool _newsReady = false;
+  Future<bool>? _pendingNewsSave;
+  bool _newsSaveFailed = false;
+  bool get savingNewsPreference => _pendingNewsSave != null;
+  bool get newsPreferenceSaveFailed => _newsSaveFailed;
 
   void _applyNewsPreference() {
     if (news case final controller?) {
@@ -393,16 +397,25 @@ class StatsController extends ChangeNotifier {
     await sync(trigger: 'startup');
   }
 
-  Future<void> startOnboardingSync({bool? localOnly}) async {
+  Future<void> startOnboardingSync({
+    bool? localOnly,
+    VoidCallback? onReadyToSync,
+  }) async {
     if (_closed) return;
     final enableNews = localOnly == null ? preferences.newsEnabled : !localOnly;
     if (enableNews != preferences.newsEnabled) {
-      preferences = preferences.copyWith(newsEnabled: enableNews);
-      if (!enableNews) _applyNewsPreference();
-      // Publish the new choice with the new sync phase, after persisting it.
-      await store?.write(preferences);
-      if (_closed) return;
+      await setPreferences(preferences.copyWith(newsEnabled: enableNews));
+    } else if (localOnly == true) {
+      await retryNewsPreference();
     }
+    if (localOnly == true) {
+      while (!_closed && savingNewsPreference) {
+        await _pendingNewsSave;
+      }
+      if (_newsSaveFailed || preferences.newsEnabled) return;
+    }
+    if (_closed) return;
+    onReadyToSync?.call();
     _newsReady = true;
     _applyNewsPreference();
     _startSyncTimer();
@@ -532,6 +545,33 @@ class StatsController extends ChangeNotifier {
 
   Future<void> setPreferences(UiPreferences value) => _savePreferences(value);
 
+  Future<void> retryNewsPreference() async {
+    if (_newsSaveFailed && !savingNewsPreference) {
+      await setPreferences(preferences);
+    }
+  }
+
+  Future<void> _writePreferences(
+    UiPreferences value, {
+    required bool newsChanged,
+  }) async {
+    final save = store?.write(value);
+    if (save == null) return;
+    if (!newsChanged && !savingNewsPreference && !_newsSaveFailed) {
+      await save;
+      return;
+    }
+
+    // Every queued snapshot carries the news choice, including other edits.
+    if (newsChanged) _newsSaveFailed = false;
+    _pendingNewsSave = save;
+    final saved = await save;
+    if (_closed || !identical(_pendingNewsSave, save)) return;
+    _pendingNewsSave = null;
+    _newsSaveFailed = !saved;
+    _notify();
+  }
+
   Future<void> _savePreferences(
     UiPreferences value, {
     StatsPeriod? selected,
@@ -548,6 +588,7 @@ class StatsController extends ChangeNotifier {
         value.mini.chartMinutes != preferences.mini.chartMinutes;
     final enteredApp = value.onboarded && !preferences.onboarded;
     preferences = value;
+    final save = _writePreferences(value, newsChanged: newsChanged);
     if (enteredApp && _started && pricingRequest != null) {
       pricingUpdates.start();
     }
@@ -559,7 +600,6 @@ class StatsController extends ChangeNotifier {
     final visibilityChanged = beforeHidden != hiddenScope;
     if (visibilityChanged) overview = null;
     _notify();
-    final save = store?.write(value);
     final miniRead = miniMode && (chartChanged || visibilityChanged)
         ? _refreshMini()
         : null;

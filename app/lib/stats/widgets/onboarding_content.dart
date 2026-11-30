@@ -28,6 +28,7 @@ class OnboardingContent extends StatefulWidget {
     required this.completed,
     required this.completedTools,
     required this.onStart,
+    required this.starting,
     required this.localOnly,
     required this.onLocalOnlyChanged,
     this.createShortcut = true,
@@ -43,7 +44,7 @@ class OnboardingContent extends StatefulWidget {
   final LensResource<StatsSummary> completed;
   final LensResource<StatsBreakdown> completedTools;
   final VoidCallback onStart, onRescan, onEnter;
-  final bool localOnly;
+  final bool starting, localOnly;
   final ValueChanged<bool> onLocalOnlyChanged;
   final bool createShortcut;
   final bool? shortcutCreated;
@@ -247,6 +248,10 @@ class _OnboardingContentState extends State<OnboardingContent> {
     final missing = tools.keys.where((id) => !detected.contains(id));
     final missingCount = math.max(0, supported - detected.length);
     final c = widget.controller;
+    final choiceSaveFailed =
+        widget.step == OnboardingStep.discover &&
+        widget.localOnly &&
+        c.newsPreferenceSaveFailed;
     Widget text(
       String value,
       double size, {
@@ -266,7 +271,7 @@ class _OnboardingContentState extends State<OnboardingContent> {
       String title,
       String hint,
       bool value,
-      ValueChanged<bool> changed,
+      ValueChanged<bool>? changed,
     ) => LensCard(
       child: LensCheckbox(
         value: value,
@@ -815,7 +820,7 @@ class _OnboardingContentState extends State<OnboardingContent> {
                             context.strings.onboardingShortcut,
                             context.strings.onboardingShortcutHint,
                             widget.createShortcut,
-                            changed,
+                            widget.starting ? null : changed,
                           ),
                         ],
                         const SizedBox(height: 12),
@@ -823,7 +828,7 @@ class _OnboardingContentState extends State<OnboardingContent> {
                           context.strings.localStatisticsOnly,
                           context.strings.localStatisticsOnlyHint,
                           widget.localOnly,
-                          widget.onLocalOnlyChanged,
+                          widget.starting ? null : widget.onLocalOnlyChanged,
                         ),
                       ],
                       const SizedBox(height: 24),
@@ -844,10 +849,12 @@ class _OnboardingContentState extends State<OnboardingContent> {
                             : action(
                                 counting
                                     ? context.strings.counting
-                                    : c.syncError != null
+                                    : c.syncError != null && !choiceSaveFailed
                                     ? context.strings.retry
                                     : context.strings.startCounting,
-                                counting ? null : widget.onStart,
+                                counting || widget.starting
+                                    ? null
+                                    : widget.onStart,
                               ),
                       ),
                       if (counting && c.firstSyncRunning) ...[
@@ -878,7 +885,7 @@ class _OnboardingContentState extends State<OnboardingContent> {
                             widget.discovery.loading ? null : widget.onRescan,
                           ),
                         ),
-                      if (c.syncError != null) ...[
+                      if (choiceSaveFailed || c.syncError != null) ...[
                         const SizedBox(height: 12),
                         Center(
                           child: ConstrainedBox(
@@ -886,7 +893,9 @@ class _OnboardingContentState extends State<OnboardingContent> {
                             child: Semantics(
                               liveRegion: true,
                               child: text(
-                                c.syncError!,
+                                choiceSaveFailed
+                                    ? context.strings.onboardingNewsSaveFailed
+                                    : c.syncError!,
                                 12.5,
                                 color: p['danger'],
                                 align: TextAlign.center,

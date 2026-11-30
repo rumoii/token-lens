@@ -325,6 +325,11 @@ class _StatsSettingsPageState extends State<StatsSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final p = LensPalette.of(context);
+    final c = widget.controller;
+    final s = context.strings;
+    final newsEnabled = c.preferences.newsEnabled;
+    final savingNews = c.savingNewsPreference;
+    final newsSaveFailed = c.newsPreferenceSaveFailed;
     final narrow = MediaQuery.sizeOf(context).width < 768;
     Widget gap() => SizedBox(height: narrow ? 12 : 16);
     return Column(
@@ -356,12 +361,10 @@ class _StatsSettingsPageState extends State<StatsSettingsPage> {
                 style: p.text(15, null, FontWeight.w600),
               ),
               LensSwitch(
-                value: widget.controller.preferences.newsEnabled,
+                value: newsEnabled,
                 onChanged: (enabled) => unawaited(
-                  widget.controller.setPreferences(
-                    widget.controller.preferences.copyWith(
-                      newsEnabled: enabled,
-                    ),
+                  c.setPreferences(
+                    c.preferences.copyWith(newsEnabled: enabled),
                   ),
                 ),
                 child: Padding(
@@ -381,6 +384,40 @@ class _StatsSettingsPageState extends State<StatsSettingsPage> {
                   ),
                 ),
               ),
+              if (savingNews || newsSaveFailed)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (newsSaveFailed) ...[
+                          Text(
+                            newsEnabled
+                                ? s.newsEnabledSaveFailed
+                                : s.newsDisabledSaveFailed,
+                            style: p.text(12.5, p['danger']),
+                          ),
+                          LensTextLink(
+                            label: s.retry,
+                            tone: 'clay',
+                            onTap: savingNews
+                                ? null
+                                : () => unawaited(c.retryNewsPreference()),
+                          ),
+                        ],
+                        if (savingNews)
+                          Text(
+                            s.newsPreferenceSaving,
+                            style: p.text(12.5, p.muted),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
               _pricingOnline(),
             ],
           ),

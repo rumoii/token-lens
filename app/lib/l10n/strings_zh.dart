@@ -663,6 +663,19 @@ final class ChineseStrings extends AppStrings {
   String get newsPreferenceHint => '在侧栏显示，程序开着时每 30 分钟刷新一次。关掉后不再联网获取新闻。';
 
   @override
+  String get newsDisabledSaveFailed => '这个设置没能保存。这次已停止刷新 AI 热点，但下次打开可能又会刷新。';
+
+  @override
+  String get newsEnabledSaveFailed => '这个设置没能保存。这次已开始刷新 AI 热点，但下次打开可能又会关闭。';
+
+  @override
+  String get newsPreferenceSaving => '正在保存…';
+
+  @override
+  String get onboardingNewsSaveFailed =>
+      '「只用本地统计」没能保存，所以还没开始统计。请再点一次「开始统计」；一直失败的话，请检查数据目录能否写入。';
+
+  @override
   String get localStatisticsOnly => '只用本地统计，不刷 AI 热点';
 
   @override

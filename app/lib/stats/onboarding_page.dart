@@ -56,6 +56,7 @@ class _OnboardingPageState extends State<_OnboardingPage> {
   late final completedTools = LensResource<StatsBreakdown>(changed);
   OnboardingStep step = OnboardingStep.discover;
   bool fresh = false;
+  bool starting = false;
   late bool localOnly = !c.preferences.newsEnabled;
   bool createShortcut = true;
   bool? shortcutCreated;
@@ -96,7 +97,23 @@ class _OnboardingPageState extends State<_OnboardingPage> {
     changed();
   }
 
-  void start() {
+  Future<void> start() async {
+    if (starting) return;
+    setState(() => starting = true);
+    try {
+      await c.startOnboardingSync(
+        localOnly: localOnly,
+        onReadyToSync: beginCounting,
+      );
+      observe();
+    } finally {
+      starting = false;
+      changed();
+    }
+  }
+
+  void beginCounting() {
+    if (!mounted) return;
     elapsed
       ..reset()
       ..start();
@@ -108,9 +125,6 @@ class _OnboardingPageState extends State<_OnboardingPage> {
         if (mounted) setState(() => shortcutCreated = result);
       });
     }
-    unawaited(
-      c.startOnboardingSync(localOnly: localOnly).then((_) => observe()),
-    );
   }
 
   bool get showShortcut =>
@@ -135,7 +149,8 @@ class _OnboardingPageState extends State<_OnboardingPage> {
     discovery: discovery,
     completed: completed,
     completedTools: completedTools,
-    onStart: start,
+    onStart: () => unawaited(start()),
+    starting: starting,
     localOnly: localOnly,
     onLocalOnlyChanged: (value) => setState(() => localOnly = value),
     createShortcut: createShortcut,
