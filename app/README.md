@@ -55,7 +55,7 @@ AI 热点开着时（「价格与设置」的「联网与更新」，或首次�
 
 应用默认使用系统应用支持目录下的 `data`（Windows 为 `%APPDATA%\Token Lens\Token Lens\data`），可以用 `TOKEN_LENS_PREVIEW_DATA_DIR` 覆盖为绝对路径。`TOKEN_LENS_PREVIEW_HOME` 仍用于覆盖日志根目录。它忽略旧版 `TOKEN_LENS_DATA_DIR` 与 `DB_PATH`，不自动读取或迁移旧新闻目录及 `~/.token-lens`。
 
-接手旧版 Node 工具的账本：先关闭新旧两版，备份 `~/.token-lens`，再把其中的 `ledger.db` 以及存在的 `ledger.db-wal`、`ledger.db-shm` 一起复制到新版数据目录，然后启动新版。三个文件要同时复制，WAL 里可能有尚未合并进 `ledger.db` 的记录。如果还没在新版完成首次引导，导入后会先看到引导页。发现工具后，点「开始统计」做增量同步，再点「去看看」进入应用。桌面版先将 v1–v4 升到 v5。最早的自动恢复点是 v5，若要保留更早版本，须在打开前自行备份。升级 v5 和 v6 时，程序在账本所在目录分别生成 `ledger-v5-…db` 和 `ledger-v6-…db`。两份备份都包含已提交的 WAL 记录。
+接手旧版 Node 工具的账本：先关闭新旧两版，备份 `~/.token-lens`，再把其中的 `ledger.db` 以及存在的 `ledger.db-wal`、`ledger.db-shm` 一起复制到新版数据目录，然后启动新版。三个文件要同时复制，WAL 里可能有尚未合并进 `ledger.db` 的记录。如果还没在新版完成首次引导，导入后会先看到引导页：选好是否只用本地统计，点「开始统计」做增量同步，再点「去看看」进入应用。本机找不到任何工具时也可以这样进入。桌面版先将 v1–v4 升到 v5。最早的自动恢复点是 v5，若要保留更早版本，须在打开前自行备份。升级 v5 和 v6 时，程序在账本所在目录分别生成 `ledger-v5-…db` 和 `ledger-v6-…db`。两份备份都包含已提交的 WAL 记录。
 
 回退到旧桌面程序，或处理账本标记为 v6 却已有 v7 缓存表的启动错误（`ledger_corrupt`）：
 
