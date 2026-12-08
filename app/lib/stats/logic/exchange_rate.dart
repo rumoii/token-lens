@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import '../../update/update_check.dart' show UpdateBodyTooLarge;
 import 'format.dart';
 
 typedef ExchangeRateRequest = Future<ExchangeRateResponse> Function(
@@ -48,6 +50,7 @@ class ExchangeRateResult {
 }
 
 const exchangeRateTtlMs = 86400000;
+const _maxResponseBytes = 32 * 1024;
 bool shouldRefetch(num? fetchedAt, {int ttlMs = exchangeRateTtlMs, int? now}) =>
     !isValidRate(fetchedAt) ||
     (now ?? DateTime.now().millisecondsSinceEpoch) - fetchedAt! > ttlMs;
@@ -66,9 +69,25 @@ Future<ExchangeRateResponse> requestExchangeRate(
   final detach = cancellation.addListener(() => client.close(force: true));
   try {
     final request = await client.getUrl(uri);
+    request.followRedirects = false;
     final response = await request.close();
-    final body = await utf8.decoder.bind(response).join();
-    return ExchangeRateResponse(response.statusCode, body);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return ExchangeRateResponse(response.statusCode, '');
+    }
+    if (response.contentLength > _maxResponseBytes) {
+      throw const UpdateBodyTooLarge();
+    }
+    final bytes = BytesBuilder(copy: false);
+    await for (final chunk in response) {
+      if (bytes.length + chunk.length > _maxResponseBytes) {
+        throw const UpdateBodyTooLarge();
+      }
+      bytes.add(chunk);
+    }
+    return ExchangeRateResponse(
+      response.statusCode,
+      utf8.decode(bytes.takeBytes()),
+    );
   } finally {
     detach();
     client.close(force: true);

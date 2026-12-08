@@ -43,11 +43,13 @@ class UpdateController extends ChangeNotifier {
     _schedule = createTimer(const Duration(hours: 1), _tick);
   }
 
+  bool _automaticAllowed(UiPreferences prefs) =>
+      prefs.onboarded && prefs.autoCheckUpdates;
+
   bool get _due {
-    final p = readPreferences(), last = readPreferences().updateLastAttemptMs;
+    final p = readPreferences(), last = p.updateLastAttemptMs;
     final elapsed = last == null ? null : clock().millisecondsSinceEpoch - last;
-    return p.onboarded &&
-        p.autoCheckUpdates &&
+    return _automaticAllowed(p) &&
         (elapsed == null ||
             elapsed < 0 ||
             elapsed >= const Duration(days: 1).inMilliseconds);
@@ -69,7 +71,9 @@ class UpdateController extends ChangeNotifier {
           updateLastAttemptMs: clock().millisecondsSinceEpoch,
         ),
       );
-      if (_closed) return;
+      if (_closed || (automatic && !_automaticAllowed(readPreferences()))) {
+        return;
+      }
       final result = await operation.fetch(version);
       if (_closed || !identical(operation, _operation)) return;
       await savePreferences(readPreferences().copyWith(updateResult: result));

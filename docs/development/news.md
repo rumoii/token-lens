@@ -88,6 +88,8 @@ HTTP 429 和 GitHub 来源带 `x-ratelimit-remaining: 0` 的 HTTP 403 报 `rate_
 
 读取 v1 时将条目迁到 `openai`，id 增加 `openai:` 前缀；仅在内存迁移，下次成功提交时写成 v2。未知版本或损坏缓存显式报 cache，不静默当作空结果。成功提交先写同目录临时文件并同步，再原子替换；失败和取消保留旧缓存。v2 不承诺供旧版 D1 读取。
 
+v2 中的坏条目只在内存中剔除，仍报告 `cache` 错误。能读出的其他条目和停用名单继续生效，下次成功提交会一并保存。
+
 应用默认使用系统应用支持目录下的 `data`（Windows 为 `%APPDATA%\Token Lens\Token Lens\data`），新闻缓存与统计账本共用此应用数据目录。开发和测试必须设置绝对 `TOKEN_LENS_PREVIEW_DATA_DIR`，不得指向真实 home、真实统计账本或安装版数据；调试构建未设置该变量时停止初始化。`TOKEN_LENS_PREVIEW_HOME` 用于隔离客户端日志根目录，两个变量保留原名。`TOKEN_LENS_DATA_DIR` 与 `DB_PATH` 不参与目录选择。应用不自动读取或迁移旧新闻目录及 `~/.token-lens`。
 
 ### Flutter

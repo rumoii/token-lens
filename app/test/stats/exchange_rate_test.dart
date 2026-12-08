@@ -5,12 +5,19 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:token_lens_app/stats/logic/exchange_rate.dart';
 import 'package:token_lens_app/stats/logic/format.dart';
+import 'package:token_lens_app/update/update_check.dart'
+    show UpdateBodyTooLarge;
+
+import '../update/update_transport_test.dart'
+    show FakeClient, FakeRequest, FakeResponse, LoopbackHttp;
 
 class _HttpResponse extends Stream<List<int>> implements HttpClientResponse {
   _HttpResponse(this.body);
   final String body;
   @override
   int get statusCode => 200;
+  @override
+  int get contentLength => utf8.encode(body).length;
   @override
   StreamSubscription<List<int>> listen(
     void Function(List<int>)? onData, {
@@ -30,6 +37,8 @@ class _HttpResponse extends Stream<List<int>> implements HttpClientResponse {
 class _HttpRequest implements HttpClientRequest {
   _HttpRequest(this.response);
   final Future<HttpClientResponse> response;
+  @override
+  bool followRedirects = true;
   @override
   Future<HttpClientResponse> close() => response;
   @override
@@ -58,6 +67,96 @@ class _HttpClient implements HttpClient {
 }
 
 void main() {
+  test(
+    'exchange redirect fails without contacting its loopback target',
+    () async {
+      final first = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => first.close(force: true));
+      final second = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => second.close(force: true));
+      var firstRequests = 0, secondRequests = 0;
+      first.listen((request) async {
+        firstRequests++;
+        await request.response.redirect(
+          Uri.http('127.0.0.1:${second.port}', '/rates'),
+          status: HttpStatus.found,
+        );
+      });
+      second.listen((request) async {
+        secondRequests++;
+        request.response.write('{"rates":{"CNY":7}}');
+        await request.response.close();
+      });
+      final operation = ExchangeRateOperation(
+        request: (_, cancel) => requestExchangeRate(
+          Uri.http('127.0.0.1:${first.port}', '/rates'),
+          cancel,
+          createClient: LoopbackHttp().client,
+        ),
+      );
+      ExchangeRateException? error;
+      try {
+        await operation.fetch(reason: 'user-click');
+      } on ExchangeRateException catch (e) {
+        error = e;
+      }
+      expect(firstRequests, 1);
+      expect(secondRequests, 0);
+      expect(error?.message, contains('HTTP 302'));
+    },
+  );
+
+  test('exchange rejects oversized Content-Length before reading', () async {
+    final response = FakeResponse(Stream.value([65]), contentLength: 32769);
+    final client = FakeClient(FakeRequest(response));
+    await expectLater(
+      requestExchangeRate(
+        Uri.http('localhost', '/rates'),
+        ExchangeRateCancellation(),
+        createClient: () => client,
+      ),
+      throwsA(isA<UpdateBodyTooLarge>()),
+    );
+    expect(response.listens, 0);
+    expect(client.forceCloses, 1);
+  });
+
+  test('exchange stops reading chunks when their sum exceeds 32 KiB', () async {
+    var reachedLimit = false;
+    var readPastLimit = false;
+    Stream<List<int>> chunks() async* {
+      yield List.filled(32768, 65);
+      reachedLimit = true;
+      yield [65];
+      readPastLimit = true;
+    }
+
+    final client = FakeClient(FakeRequest(FakeResponse(chunks())));
+    await expectLater(
+      requestExchangeRate(
+        Uri.http('localhost', '/rates'),
+        ExchangeRateCancellation(),
+        createClient: () => client,
+      ),
+      throwsA(isA<UpdateBodyTooLarge>()),
+    );
+    expect(reachedLimit, isTrue);
+    expect(readPastLimit, isFalse);
+    expect(client.forceCloses, 1);
+  });
+
+  test('exchange skips the body on HTTP failure', () async {
+    final response = FakeResponse(Stream.value([65]), statusCode: 503);
+    final client = FakeClient(FakeRequest(response));
+    final result = await requestExchangeRate(
+      Uri.http('localhost', '/rates'),
+      ExchangeRateCancellation(),
+      createClient: () => client,
+    );
+    expect(result.statusCode, 503);
+    expect(response.listens, 0);
+  });
+
   test('dart:io adapter reads UTF-8 and closes its client on success/error/cancellation', () async {
     final uri = Uri.parse('https://open.er-api.com/v6/latest/USD');
     final client = _HttpClient(

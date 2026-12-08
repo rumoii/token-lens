@@ -17,6 +17,7 @@ void main() {
   late NoUpdateNetwork network;
   final saves = <UiPreferences>[];
   UpdateRequest? fake;
+  Completer<void>? firstSave;
   setUp(() {
     network = NoUpdateNetwork();
     HttpOverrides.global = network;
@@ -25,11 +26,13 @@ void main() {
     requests = 0;
     saves.clear();
     fake = null;
+    firstSave = null;
     c = UpdateController(
       readPreferences: () => preferences,
       savePreferences: (value) async {
         preferences = value;
         saves.add(value);
+        if (saves.length == 1) await firstSave?.future;
       },
       clock: () => now,
       request: (uri, headers, cancel) {
@@ -44,6 +47,31 @@ void main() {
     expect(network.calls, 0);
     HttpOverrides.global = null;
   });
+
+  for (final switchOff in [true, false]) {
+    test(
+      'queued automatic check rechecks ${switchOff ? 'switch' : 'onboarding'} before request',
+      () async {
+        c.setCurrentVersion('0.1.0');
+        firstSave = Completer<void>();
+        final queued = c.check(automatic: true);
+        expect(saves, hasLength(1));
+        expect(requests, 0);
+        if (switchOff) {
+          await c.setAutomatic(false);
+        } else {
+          preferences = preferences.copyWith(onboarded: false);
+        }
+        firstSave!.complete();
+        await queued;
+        expect(requests, 0);
+        expect(preferences.updateResult, isNull);
+        expect(c.checking, isFalse);
+        await c.check();
+        expect(requests, 1);
+      },
+    );
+  }
 
   testWidgets(
     '10 second startup then hourly checks use 24 hour attempt TTL including failures',

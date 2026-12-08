@@ -7,6 +7,12 @@ const FEED: &[u8] = include_bytes!("../sources/fixtures/rss/openai.xml");
 const D26B_NOW: i64 = 1794000000000;
 const D26B_MONTH: i64 = 30 * 24 * 60 * 60 * 1000;
 
+fn read_clean_cache(path: &Path, sources: &[Box<dyn Source>], now_ms: i64) -> Cache {
+    let (cache, warning) = load_cache(path, sources, now_ms).unwrap();
+    assert!(warning.is_none());
+    cache
+}
+
 fn d26b_open(path: &Path) -> NewsEngine {
     NewsEngine::new(path, crate::sources::registry(), D26B_NOW).unwrap()
 }
@@ -410,14 +416,14 @@ fn d26a_old_v2_fills_fields_without_writing_and_roundtrips() {
     json["sources"]["openai"]["items"][0]["published_at"] = "1970-01-01T00:00:00.100Z".into();
     let bytes = serde_json::to_vec(&json).unwrap();
     std::fs::write(&path, &bytes).unwrap();
-    let cache = load_cache(&path, &crate::sources::registry(), 1794000000000).unwrap();
+    let cache = read_clean_cache(&path, &crate::sources::registry(), 1794000000000);
     let item = serde_json::to_value(&cache.sources["openai"].items[0]).unwrap();
     assert_eq!(item["first_seen_ms"], 100);
     assert_eq!(item["ai_summary"], false);
     assert_eq!(item["origin"], serde_json::Value::Null);
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
     save_cache(&path, &cache).unwrap();
-    let reopened = load_cache(&path, &crate::sources::registry(), 1794000000000).unwrap();
+    let reopened = read_clean_cache(&path, &crate::sources::registry(), 1794000000000);
     assert_eq!(
         reopened.sources["openai"].items,
         cache.sources["openai"].items
@@ -440,7 +446,7 @@ fn d26a_old_v2_first_seen_fallback_matrix_uses_fixed_clock() {
         json["sources"]["openai"]["last_success_ms"] = serde_json::json!(success);
         json["sources"]["openai"]["items"][0]["published_at"] = serde_json::json!(published);
         std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-        let cache = load_cache(&path, &crate::sources::registry(), 999).unwrap();
+        let cache = read_clean_cache(&path, &crate::sources::registry(), 999);
         assert_eq!(cache.sources["openai"].items[0].first_seen_ms, expected);
     }
 }
@@ -467,7 +473,7 @@ fn d26a_successful_commit_writes_back_other_sources_legacy_fields() {
         stored["sources"]["openai"]["items"][0]["origin"],
         serde_json::Value::Null
     );
-    let reopened = load_cache(&path, &crate::sources::registry(), 1794000000100).unwrap();
+    let reopened = read_clean_cache(&path, &crate::sources::registry(), 1794000000100);
     assert_eq!(
         reopened.sources["openai"].items,
         engine.inner.state.lock().unwrap().cache.sources["openai"].items
@@ -496,7 +502,8 @@ fn d26a_invalid_cached_new_fields_are_cache_errors() {
         std::fs::write(&path, &bytes).unwrap();
         assert_eq!(
             load_cache(&path, &crate::sources::registry(), 999)
-                .err()
+                .unwrap()
+                .1
                 .unwrap()
                 .kind,
             "cache",
@@ -1078,8 +1085,7 @@ async fn declared_body_limit_applies_to_content_length_and_streaming() {
                 );
                 assert_eq!(snapshot.items.len(), 3);
                 assert_eq!(
-                    load_cache(&dir.path().join("news-cache.json"), &[], 1794000000000)
-                        .unwrap()
+                    read_clean_cache(&dir.path().join("news-cache.json"), &[], 1794000000000)
                         .sources["test"]
                         .items
                         .len(),
@@ -1125,7 +1131,7 @@ async fn four_concurrent_sources_commit_independently_and_refill_slots() {
     let snapshot = engine.snapshot();
     assert!(snapshot.sources[0].last_success_ms.is_some());
     assert!(!snapshot.sources[0].refreshing);
-    let disk = load_cache(&dir.path().join("news-cache.json"), &[], 1794000000000).unwrap();
+    let disk = read_clean_cache(&dir.path().join("news-cache.json"), &[], 1794000000000);
     assert_eq!(disk.sources.len(), 1);
     assert!(disk.sources.contains_key("s0"));
     servers[1].ok();
@@ -1140,8 +1146,7 @@ async fn four_concurrent_sources_commit_independently_and_refill_slots() {
         .iter()
         .all(|s| s.last_success_ms.is_some() && s.error.is_none()));
     assert_eq!(
-        load_cache(&dir.path().join("news-cache.json"), &[], 1794000000000)
-            .unwrap()
+        read_clean_cache(&dir.path().join("news-cache.json"), &[], 1794000000000)
             .sources
             .len(),
         6
@@ -1203,9 +1208,7 @@ async fn partial_failure_does_not_affect_other_sources() {
             .unwrap();
     assert_eq!(json["sources"]["b"]["last_success_ms"], 55);
     assert_eq!(
-        load_cache(&dir.path().join("news-cache.json"), &[], 1794000000000)
-            .unwrap()
-            .sources["b"]
+        read_clean_cache(&dir.path().join("news-cache.json"), &[], 1794000000000).sources["b"]
             .items,
         old_items
     );
@@ -1418,6 +1421,28 @@ async fn enabled_state_survives_restart_and_retains_hidden_cache() {
 }
 
 #[test]
+fn unreadable_sources_preserve_the_disabled_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("news-cache.json");
+    std::fs::write(
+        &path,
+        br#"{"version":2,"disabled":["openai"],"sources":null}"#,
+    )
+    .unwrap();
+    let engine = d26b_open(dir.path());
+    let snapshot = engine.snapshot();
+    assert_eq!(snapshot.error.unwrap().kind, "cache");
+    assert!(
+        !snapshot
+            .sources
+            .iter()
+            .find(|s| s.id == "openai")
+            .unwrap()
+            .enabled
+    );
+}
+
+#[test]
 fn cache_v1_migration_is_in_memory_until_commit_and_unknown_versions_are_visible() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("news-cache.json");
@@ -1435,7 +1460,7 @@ fn cache_v1_migration_is_in_memory_until_commit_and_unknown_versions_are_visible
     assert_eq!(snapshot.sources[0].last_success_ms, Some(123));
     assert_eq!(std::fs::read(&path).unwrap(), legacy);
     engine.set_source_enabled("qbitai", false);
-    assert_eq!(load_cache(&path, &[], 1794000000000).unwrap().version, 2);
+    assert_eq!(read_clean_cache(&path, &[], 1794000000000).version, 2);
     engine.shutdown();
     for invalid in [
         br#"{"version":99}"#.as_slice(),
@@ -1693,13 +1718,11 @@ fn d25_all_valid_cache_kinds_survive_roundtrip_without_reclassification() {
         let mut json = old_v2_cache();
         json["sources"]["openai"]["items"][0]["kind"] = kind.into();
         std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
-        let cache = load_cache(&path, &crate::sources::registry(), 1794000000000).unwrap();
+        let cache = read_clean_cache(&path, &crate::sources::registry(), 1794000000000);
         assert_eq!(cache.sources["openai"].items[0].kind, kind);
         save_cache(&path, &cache).unwrap();
         assert_eq!(
-            load_cache(&path, &crate::sources::registry(), 1794000000000)
-                .unwrap()
-                .sources["openai"]
+            read_clean_cache(&path, &crate::sources::registry(), 1794000000000).sources["openai"]
                 .items[0]
                 .kind,
             kind
@@ -1740,12 +1763,28 @@ fn d25_invalid_cache_kinds_are_visible_and_preserve_disk() {
         serde_json::json!(12),
     ] {
         let mut cache = old_v2_cache();
-        cache["sources"]["openai"]["items"][0]["kind"] = invalid;
+        let mut bad = cache["sources"]["openai"]["items"][0].clone();
+        bad["kind"] = invalid;
+        bad["id"] = "openai:bad".into();
+        cache["sources"]["openai"]["items"]
+            .as_array_mut()
+            .unwrap()
+            .push(bad);
         let bytes = serde_json::to_vec(&cache).unwrap();
         std::fs::write(&path, &bytes).unwrap();
         let engine = NewsEngine::new(dir.path(), crate::sources::registry(), D26B_NOW).unwrap();
         assert_eq!(engine.snapshot().error.unwrap().kind, "cache");
-        assert!(engine.snapshot().items.is_empty());
+        let state = engine.inner.state.lock().unwrap();
+        assert_eq!(
+            state.cache.sources.get("openai").map(|s| s.items.len()),
+            Some(1)
+        );
+        assert_eq!(state.cache.sources["openai"].items[0].id, "openai:old");
+        assert_eq!(
+            state.cache.sources["gh-release:openai/codex"].items.len(),
+            1
+        );
+        drop(state);
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
         engine.shutdown();
     }
@@ -2045,7 +2084,7 @@ fn normalised_text_can_always_be_reloaded_from_cache() {
     let path = dir.path().join("news-cache.json");
     stamp_first_seen(&mut cache.sources.get_mut("s").unwrap().items, None, 1);
     save_cache(&path, &cache).unwrap();
-    assert!(load_cache(&path, &[], 1794000000000).is_ok());
+    read_clean_cache(&path, &[], 1794000000000);
 }
 
 #[test]

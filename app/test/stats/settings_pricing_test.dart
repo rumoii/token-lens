@@ -704,6 +704,36 @@ void main() {
     }
   });
 
+  testWidgets('价格表更新成功后可再次点击立即更新', (t) async {
+    var requests = 0;
+    final pending = Completer<UpdateResponse>();
+    await showSettings(
+      t,
+      SettingsGateway([model('demo')]),
+      preferences: const UiPreferences(
+        onboarded: true,
+        pricingLastKind: 'installed',
+        pricingUpdatedNote: (publishedAt: '2026-11-23', newlyPriced: 3),
+      ),
+      pricingRequest: (_, _, _) {
+        requests++;
+        return pending.future;
+      },
+    );
+    expect(find.textContaining('新增 3 个模型的价格'), findsOneWidget);
+    final link = find.text('立即更新');
+    expect(link, findsOneWidget);
+    await t.tap(link);
+    await t.pump();
+    expect(requests, 1);
+    expect(find.text('正在检查…'), findsOneWidget);
+    final action = find.ancestor(of: link, matching: find.byType(LensTextLink));
+    expect(t.widget<LensTextLink>(action).onTap, isNull);
+    pending.complete(const UpdateResponse(200, '{}'));
+    await t.pumpAndSettle();
+    expect(requests, 1);
+  });
+
   testWidgets('联网四种状态、检查中禁用和关于版本', (t) async {
     final pending = Completer<UpdateResponse>();
     final gateway = SettingsGateway([model('demo')])

@@ -140,7 +140,7 @@ impl NewsEngine {
             Err(err) => (ItemState::default(), Some(err)),
         };
         let (cache, error) = match load_cache(&cache_path, &sources, now_ms) {
-            Ok(cache) => (cache, None),
+            Ok(loaded) => loaded,
             Err(err) => (Cache::default(), Some(err)),
         };
         let states = sources
@@ -894,58 +894,35 @@ fn valid_text(value: &str, limit: usize) -> bool {
     value.chars().count() <= limit && !value.chars().any(char::is_control)
 }
 
-fn load_cache(path: &Path, sources: &[Box<dyn Source>], now_ms: i64) -> Result<Cache, NewsError> {
-    let invalid = || {
-        error(
-            "cache",
-            "News cache is corrupt or has an unsupported version. Refresh to replace it.",
-        )
-    };
+fn invalid_cache() -> NewsError {
+    error(
+        "cache",
+        "News cache is corrupt or has an unsupported version. Refresh to replace it.",
+    )
+}
+
+fn load_cache(
+    path: &Path,
+    sources: &[Box<dyn Source>],
+    now_ms: i64,
+) -> Result<(Cache, Option<NewsError>), NewsError> {
     let file = match File::open(path) {
         Ok(file) => file,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Cache::default()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Cache::default(), None))
+        }
         Err(_) => return Err(error("cache", "Cannot read the news cache.")),
     };
     let mut bytes = Vec::new();
     file.take((MAX_CACHE_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|_| invalid())?;
+        .map_err(|_| invalid_cache())?;
     if bytes.len() > MAX_CACHE_BYTES {
-        return Err(invalid());
+        return Err(invalid_cache());
     }
-    let mut json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid())?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| invalid_cache())?;
     let cache: Cache = match json.get("version").and_then(|v| v.as_u64()) {
-        Some(2) => {
-            if let Some(cached_sources) = json.get_mut("sources").and_then(|v| v.as_object_mut()) {
-                for (id, cached) in cached_sources {
-                    let last_success_ms = cached.get("last_success_ms").and_then(|v| v.as_i64());
-                    let default_kind = sources
-                        .iter()
-                        .find(|s| s.info().id == *id)
-                        .map_or(ItemKind::General, |s| s.default_kind());
-                    if let Some(items) = cached.get_mut("items").and_then(|v| v.as_array_mut()) {
-                        for item in items {
-                            if let Some(fields) = item.as_object_mut() {
-                                let first_seen_ms = first_seen_fallback(
-                                    fields.get("published_at").and_then(|v| v.as_str()),
-                                    last_success_ms,
-                                    now_ms,
-                                );
-                                fields
-                                    .entry("first_seen_ms")
-                                    .or_insert_with(|| first_seen_ms.into());
-                                fields.entry("ai_summary").or_insert_with(|| false.into());
-                                fields.entry("origin").or_insert(serde_json::Value::Null);
-                                fields
-                                    .entry("kind")
-                                    .or_insert_with(|| default_kind.as_str().into());
-                            }
-                        }
-                    }
-                }
-            }
-            serde_json::from_value(json).map_err(|_| invalid())?
-        }
+        Some(2) => return load_v2_cache(json, sources, now_ms),
         Some(1) => {
             #[derive(Deserialize)]
             struct LegacyItem {
@@ -960,9 +937,9 @@ fn load_cache(path: &Path, sources: &[Box<dyn Source>], now_ms: i64) -> Result<C
                 items: Vec<LegacyItem>,
                 last_success_ms: i64,
             }
-            let legacy: Legacy = serde_json::from_value(json).map_err(|_| invalid())?;
+            let legacy: Legacy = serde_json::from_value(json).map_err(|_| invalid_cache())?;
             if legacy.last_success_ms < 0 || legacy.items.len() > 100 {
-                return Err(invalid());
+                return Err(invalid_cache());
             }
             let mut identities = HashSet::new();
             let mut items = Vec::new();
@@ -971,7 +948,7 @@ fn load_cache(path: &Path, sources: &[Box<dyn Source>], now_ms: i64) -> Result<C
                     || item.id.chars().count() > 2048
                     || !identities.insert(item.id.clone())
                 {
-                    return Err(invalid());
+                    return Err(invalid_cache());
                 }
                 items.push(NewsItem {
                     read: false,
@@ -996,7 +973,7 @@ fn load_cache(path: &Path, sources: &[Box<dyn Source>], now_ms: i64) -> Result<C
                 });
             }
             for item in &items {
-                validate_cached_item("openai", item).map_err(|_| invalid())?;
+                validate_cached_item("openai", item).map_err(|_| invalid_cache())?;
             }
             items.sort_by_cached_key(|item| std::cmp::Reverse(item_time(item)));
             items.truncate(MAX_ITEMS);
@@ -1011,29 +988,89 @@ fn load_cache(path: &Path, sources: &[Box<dyn Source>], now_ms: i64) -> Result<C
                 ..Cache::default()
             }
         }
-        _ => return Err(invalid()),
+        _ => return Err(invalid_cache()),
     };
-    if cache.disabled.iter().any(|id| id.is_empty())
-        || cache.disabled.iter().collect::<HashSet<_>>().len() != cache.disabled.len()
-    {
-        return Err(invalid());
+    Ok((cache, None))
+}
+
+fn load_v2_cache(
+    mut json: serde_json::Value,
+    sources: &[Box<dyn Source>],
+    now_ms: i64,
+) -> Result<(Cache, Option<NewsError>), NewsError> {
+    #[derive(Deserialize)]
+    struct StoredSource {
+        last_success_ms: Option<i64>,
+        items: Vec<serde_json::Value>,
     }
-    for (id, source) in &cache.sources {
+    let disabled: Vec<String> =
+        serde_json::from_value(json["disabled"].take()).map_err(|_| invalid_cache())?;
+    if disabled.iter().any(String::is_empty)
+        || disabled.iter().collect::<HashSet<_>>().len() != disabled.len()
+    {
+        return Err(invalid_cache());
+    }
+    let mut cache = Cache {
+        disabled,
+        ..Cache::default()
+    };
+    let serde_json::Value::Object(stored_sources) = json["sources"].take() else {
+        return Ok((cache, Some(invalid_cache())));
+    };
+    let mut damaged = false;
+    for (id, value) in stored_sources {
+        let Ok(source) = serde_json::from_value::<StoredSource>(value) else {
+            damaged = true;
+            continue;
+        };
         if id.is_empty()
             || source.items.len() > MAX_ITEMS
             || source.last_success_ms.is_some_and(|n| n < 0)
         {
-            return Err(invalid());
+            damaged = true;
+            continue;
         }
+        let default_kind = sources
+            .iter()
+            .find(|s| s.info().id == id)
+            .map_or(ItemKind::General, |s| s.default_kind());
+        let mut items = Vec::new();
         let mut identities = HashSet::new();
-        for item in &source.items {
-            validate_cached_item(id, item).map_err(|_| invalid())?;
-            if !identities.insert(&item.id) {
-                return Err(invalid());
+        for mut value in source.items {
+            if let Some(fields) = value.as_object_mut() {
+                let first_seen_ms = first_seen_fallback(
+                    fields.get("published_at").and_then(|v| v.as_str()),
+                    source.last_success_ms,
+                    now_ms,
+                );
+                fields
+                    .entry("first_seen_ms")
+                    .or_insert_with(|| first_seen_ms.into());
+                fields.entry("ai_summary").or_insert_with(|| false.into());
+                fields.entry("origin").or_insert(serde_json::Value::Null);
+                fields
+                    .entry("kind")
+                    .or_insert_with(|| default_kind.as_str().into());
+            }
+            match serde_json::from_value::<NewsItem>(value) {
+                Ok(item)
+                    if validate_cached_item(&id, &item).is_ok()
+                        && identities.insert(item.id.clone()) =>
+                {
+                    items.push(item)
+                }
+                _ => damaged = true,
             }
         }
+        cache.sources.insert(
+            id,
+            SourceCache {
+                items,
+                last_success_ms: source.last_success_ms,
+            },
+        );
     }
-    Ok(cache)
+    Ok((cache, damaged.then(invalid_cache)))
 }
 
 fn validate_cached_item(source: &str, item: &NewsItem) -> Result<(), ()> {

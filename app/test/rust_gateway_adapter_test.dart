@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:token_lens_app/news_controller.dart';
 import 'package:token_lens_app/news_gateway.dart';
 import 'package:token_lens_app/rust_gateway.dart';
 import 'package:token_lens_app/src/rust/api/news.dart' as native;
@@ -11,6 +12,48 @@ import 'support/local_news_server.dart';
 
 void main() {
   setUpAll(() async => RustLib.init());
+
+  test(
+    'startup skips disabled news sources when a cached article is corrupt',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('news-partial-');
+      addTearDown(() => directory.delete(recursive: true));
+      final server = await LocalNewsServer.start();
+      addTearDown(server.close);
+      final file = File('${directory.path}/news-cache.json');
+      await file.writeAsString(
+        jsonEncode({
+          'version': 2,
+          'disabled': ['local-1'],
+          'sources': {
+            'local-0': {
+              'items': [
+                {'title': 42},
+              ],
+              'last_success_ms': 123,
+            },
+          },
+        }),
+      );
+      final gateway = RustNewsGateway(
+        await native.NewsClient.newForLocalTest(
+          dataDir: directory.path,
+          endpoints: server.endpoints,
+        ),
+      );
+      final controller = NewsController(gateway);
+      addTearDown(() async {
+        await controller.shutdown();
+        controller.dispose();
+      });
+      expect((await gateway.snapshot()).error?.kind, 'cache');
+      await controller.start();
+      expect(server.requests, ['/0']);
+      final saved = jsonDecode(await file.readAsString());
+      expect(saved['disabled'], ['local-1']);
+      expect(saved['sources']['local-0']['items'].single['id'], 'local-0:one');
+    },
+  );
 
   test('D26B real FFI persists read and starred state across reopen', () async {
     final directory = await Directory.systemTemp.createTemp('news-d26b-ffi-');

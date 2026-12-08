@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../stats_controller.dart';
+import '../../update/update_check.dart' show UpdateBodyTooLarge;
 import '../logic/exchange_rate.dart';
 import '../logic/format.dart';
 import '../preferences.dart';
@@ -402,7 +403,11 @@ class _SettingsDisplayState extends State<SettingsDisplay> {
                   Semantics(
                     liveRegion: true,
                     child: Text(
-                      context.strings.exchangeRateUpdateFailed(_error),
+                      s.exchangeRateUpdateFailed(
+                        _error is UpdateBodyTooLarge
+                            ? s.responseTooLarge
+                            : _error,
+                      ),
                       style: p.text(12, p['danger']),
                     ),
                   ),

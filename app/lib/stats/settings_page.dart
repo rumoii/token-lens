@@ -283,7 +283,7 @@ class _StatsSettingsPageState extends State<StatsSettingsPage> {
                     '· ${s.pricingCheckedAt(updateAttemptTime(checked, controller.clock(), s))}',
                     style: p.text(12.5, p.muted),
                   ),
-                if (prefs.autoUpdatePricing && (note == null || checking))
+                if (prefs.autoUpdatePricing)
                   LensTextLink(
                     label: failed == null ? s.pricingUpdateNow : s.retry,
                     tone: 'clay',
