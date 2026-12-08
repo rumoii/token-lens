@@ -435,6 +435,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   StatsPriceTier dco_decode_stats_price_tier(dynamic raw);
 
   @protected
+  StatsPriceTokens dco_decode_stats_price_tokens(dynamic raw);
+
+  @protected
   StatsPrices dco_decode_stats_prices(dynamic raw);
 
   @protected
@@ -1058,6 +1061,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   StatsPriceTier sse_decode_stats_price_tier(SseDeserializer deserializer);
+
+  @protected
+  StatsPriceTokens sse_decode_stats_price_tokens(SseDeserializer deserializer);
 
   @protected
   StatsPrices sse_decode_stats_prices(SseDeserializer deserializer);
@@ -1858,6 +1864,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_stats_price_tier(
     StatsPriceTier self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_stats_price_tokens(
+    StatsPriceTokens self,
     SseSerializer serializer,
   );
 

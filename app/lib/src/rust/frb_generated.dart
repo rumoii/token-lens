@@ -3267,8 +3267,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   StatsModelPrice dco_decode_stats_model_price(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 15)
-      throw Exception('unexpected arr length: expect 15 but see ${arr.length}');
+    if (arr.length != 16)
+      throw Exception('unexpected arr length: expect 16 but see ${arr.length}');
     return StatsModelPrice(
       model: dco_decode_opt_String(arr[0]),
       records: dco_decode_CastedPrimitive_i_64(arr[1]),
@@ -3278,13 +3278,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       note: dco_decode_opt_String(arr[5]),
       noteEn: dco_decode_opt_String(arr[6]),
       localRecords: dco_decode_CastedPrimitive_i_64(arr[7]),
-      localProviders: dco_decode_Map_String_CastedPrimitive_i_64_None(arr[8]),
-      prices: dco_decode_opt_box_autoadd_stats_prices(arr[9]),
-      tiers: dco_decode_opt_list_stats_price_tier(arr[10]),
-      timeOfDay: dco_decode_opt_box_autoadd_stats_time_of_day(arr[11]),
-      priceMarks: dco_decode_Map_String_CastedPrimitive_i_64_None(arr[12]),
-      manual: dco_decode_opt_box_autoadd_stats_manual_price(arr[13]),
-      listPrices: dco_decode_opt_box_autoadd_stats_prices(arr[14]),
+      billableTokens: dco_decode_stats_price_tokens(arr[8]),
+      localProviders: dco_decode_Map_String_CastedPrimitive_i_64_None(arr[9]),
+      prices: dco_decode_opt_box_autoadd_stats_prices(arr[10]),
+      tiers: dco_decode_opt_list_stats_price_tier(arr[11]),
+      timeOfDay: dco_decode_opt_box_autoadd_stats_time_of_day(arr[12]),
+      priceMarks: dco_decode_Map_String_CastedPrimitive_i_64_None(arr[13]),
+      manual: dco_decode_opt_box_autoadd_stats_manual_price(arr[14]),
+      listPrices: dco_decode_opt_box_autoadd_stats_prices(arr[15]),
     );
   }
 
@@ -3338,6 +3339,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     return StatsPriceTier(
       above: dco_decode_CastedPrimitive_i_64(arr[0]),
       prices: dco_decode_stats_prices(arr[1]),
+    );
+  }
+
+  @protected
+  StatsPriceTokens dco_decode_stats_price_tokens(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return StatsPriceTokens(
+      input: dco_decode_CastedPrimitive_i_64(arr[0]),
+      output: dco_decode_CastedPrimitive_i_64(arr[1]),
+      cacheRead: dco_decode_CastedPrimitive_i_64(arr[2]),
+      cacheWrite: dco_decode_CastedPrimitive_i_64(arr[3]),
     );
   }
 
@@ -5537,6 +5552,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_note = sse_decode_opt_String(deserializer);
     var var_noteEn = sse_decode_opt_String(deserializer);
     var var_localRecords = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_billableTokens = sse_decode_stats_price_tokens(deserializer);
     var var_localProviders = sse_decode_Map_String_CastedPrimitive_i_64_None(
       deserializer,
     );
@@ -5561,6 +5577,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       note: var_note,
       noteEn: var_noteEn,
       localRecords: var_localRecords,
+      billableTokens: var_billableTokens,
       localProviders: var_localProviders,
       prices: var_prices,
       tiers: var_tiers,
@@ -5618,6 +5635,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_above = sse_decode_CastedPrimitive_i_64(deserializer);
     var var_prices = sse_decode_stats_prices(deserializer);
     return StatsPriceTier(above: var_above, prices: var_prices);
+  }
+
+  @protected
+  StatsPriceTokens sse_decode_stats_price_tokens(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_input = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_output = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_cacheRead = sse_decode_CastedPrimitive_i_64(deserializer);
+    var var_cacheWrite = sse_decode_CastedPrimitive_i_64(deserializer);
+    return StatsPriceTokens(
+      input: var_input,
+      output: var_output,
+      cacheRead: var_cacheRead,
+      cacheWrite: var_cacheWrite,
+    );
   }
 
   @protected
@@ -7810,6 +7842,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.note, serializer);
     sse_encode_opt_String(self.noteEn, serializer);
     sse_encode_CastedPrimitive_i_64(self.localRecords, serializer);
+    sse_encode_stats_price_tokens(self.billableTokens, serializer);
     sse_encode_Map_String_CastedPrimitive_i_64_None(
       self.localProviders,
       serializer,
@@ -7868,6 +7901,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_CastedPrimitive_i_64(self.above, serializer);
     sse_encode_stats_prices(self.prices, serializer);
+  }
+
+  @protected
+  void sse_encode_stats_price_tokens(
+    StatsPriceTokens self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_CastedPrimitive_i_64(self.input, serializer);
+    sse_encode_CastedPrimitive_i_64(self.output, serializer);
+    sse_encode_CastedPrimitive_i_64(self.cacheRead, serializer);
+    sse_encode_CastedPrimitive_i_64(self.cacheWrite, serializer);
   }
 
   @protected

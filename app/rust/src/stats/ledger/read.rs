@@ -798,7 +798,16 @@ impl Ledger {
     }
 
     pub fn model_price_marks(&self) -> Result<Vec<Value>> {
-        rows(&self.db,"SELECT model,provider,CASE WHEN instr(price_source,';')>0 THEN substr(price_source,instr(price_source,';')+1) ELSE '' END AS mark,count(*) AS records,sum(count(*)) OVER (PARTITION BY model) AS model_records FROM usage_records WHERE active=1 GROUP BY model,mark,provider ORDER BY sum(sum(coalesce(input_tokens,0)+coalesce(output_tokens,0)+coalesce(cache_read_tokens,0)+coalesce(cache_write_tokens,0))) OVER (PARTITION BY model) DESC,model,mark,provider", &[])
+        rows(&self.db, "WITH marks AS (
+                SELECT model,provider,
+                    CASE WHEN instr(price_source,';')>0 THEN substr(price_source,instr(price_source,';')+1) ELSE '' END AS mark,
+                    count(*) AS records,coalesce(sum(input_tokens),0) AS input,
+                    coalesce(sum(output_tokens),0) AS output,coalesce(sum(cache_read_tokens),0) AS cache_read,
+                    coalesce(sum(cache_write_tokens),0) AS cache_write
+                FROM usage_records WHERE active=1 GROUP BY model,mark,provider
+            )
+            SELECT marks.*,sum(records) OVER (PARTITION BY model) AS model_records FROM marks
+            ORDER BY sum(input+output+cache_read+cache_write) OVER (PARTITION BY model) DESC,model,mark,provider", &[])
     }
 
     #[allow(

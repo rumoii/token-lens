@@ -7,14 +7,19 @@
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
-  // Match the Flutter class as the legacy app uses the same window title.
-  HANDLE instance_mutex = ::CreateMutexW(nullptr, FALSE, L"Local\\TokenLens.Desktop");
+  const bool preview = Win32Window::IsPreview();
+  HANDLE instance_mutex = ::CreateMutexW(
+      nullptr, FALSE, preview ? L"Local\\TokenLens.Desktop.Preview"
+                              : L"Local\\TokenLens.Desktop");
   if (!instance_mutex) return EXIT_FAILURE;
   if (::GetLastError() == ERROR_ALREADY_EXISTS) {
-    HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Token Lens");
-    if (existing) {
-      if (::IsIconic(existing)) ::ShowWindow(existing, SW_RESTORE);
-      ::SetForegroundWindow(existing);
+    if (!preview) {
+      // The legacy app uses the same window title.
+      HWND existing = ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"Token Lens");
+      if (existing) {
+        if (::IsIconic(existing)) ::ShowWindow(existing, SW_RESTORE);
+        ::SetForegroundWindow(existing);
+      }
     }
     ::CloseHandle(instance_mutex);
     return EXIT_SUCCESS;

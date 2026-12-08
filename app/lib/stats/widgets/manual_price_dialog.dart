@@ -24,18 +24,8 @@ Future<void> showManualPriceDialog(
   if (id == null || id.trim().isEmpty) return;
   final groups =
       usage?.groups.where((g) => g.model == id) ?? const <StatsGroup>[];
-  final tokens = [0, 0, 0, 0];
   final tools = <String>{};
   for (final group in groups) {
-    final kinds = [
-      group.inputTokens,
-      group.outputTokens,
-      group.cacheReadTokens,
-      group.cacheWriteTokens,
-    ];
-    for (var i = 0; i < kinds.length; i++) {
-      tokens[i] += kinds[i] ?? 0;
-    }
     if (group.source case final source?) tools.add(toolOf(source).name);
   }
   await showDialog<void>(
@@ -47,7 +37,13 @@ Future<void> showManualPriceDialog(
         model: id,
         tools: tools.join(context.strings.listSeparator),
         records: model.records,
-        tokens: tokens,
+        billableRecords: model.records - model.localRecords,
+        tokens: [
+          model.billableTokens.input,
+          model.billableTokens.output,
+          model.billableTokens.cacheRead,
+          model.billableTokens.cacheWrite,
+        ],
         preferences: controller.preferences,
         manual: model.manual,
         choices: pricing.copyPrices,
@@ -62,6 +58,7 @@ class _ManualPriceDialog extends StatefulWidget {
     required this.model,
     required this.tools,
     required this.records,
+    required this.billableRecords,
     required this.tokens,
     required this.preferences,
     required this.manual,
@@ -70,7 +67,7 @@ class _ManualPriceDialog extends StatefulWidget {
   });
 
   final String model, tools;
-  final int records;
+  final int records, billableRecords;
   final List<int> tokens;
   final UiPreferences preferences;
   final StatsManualPrice? manual;
@@ -186,6 +183,7 @@ class _ManualPriceDialogState extends State<_ManualPriceDialog> {
   ];
 
   String _estimate(AppStrings s) {
+    final count = recordText(widget.billableRecords);
     final prices = List.generate(widget.tokens.length, _number);
     if (prices[0] == null || prices[1] == null) {
       return s.manualEstimatePending(count);

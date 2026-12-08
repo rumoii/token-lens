@@ -462,6 +462,12 @@ class FakeStatsGateway implements StatsGateway {
         for (final model in modelNames)
           StatsModelPrice(
             model: model,
+            billableTokens: const StatsPriceTokens(
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+            ),
             records: 10,
             state: model == 'synthetic-unpriced-model' ? 'unknown' : 'verified',
             billing: 'metered',

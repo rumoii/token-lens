@@ -106,7 +106,7 @@ jobs:
           ${{ matrix.python }} scripts/desktop-release-assets.py check "$assets" "$RELEASE_VERSION"
           archive="$assets/token-lens-$RELEASE_VERSION-$ARCHIVE_PLATFORM.zip"
           if [[ "$ARCHIVE_PLATFORM" = windows-x64 ]]; then
-            ${{ matrix.python }} scripts/verify-desktop-zip.py "$archive" --empty-home
+            ${{ matrix.python }} scripts/verify-desktop-zip.py "$archive" --expected-version "$RELEASE_VERSION" --empty-home
           else
-            ${{ matrix.python }} scripts/verify-desktop-zip.py "$archive"
+            ${{ matrix.python }} scripts/verify-desktop-zip.py "$archive" --expected-version "$RELEASE_VERSION"
           fi

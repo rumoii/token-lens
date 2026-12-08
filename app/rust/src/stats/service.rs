@@ -781,9 +781,17 @@ fn prices_of(value: &Value) -> Value {
 pub fn pricing(ledger: &Ledger, tz: &str) -> Result<Value> {
     let mut models: Vec<Value> = Vec::new();
     for row in ledger.model_price_marks()? {
-        let index = models.iter().position(|model| model["model"] == row["model"]).unwrap_or_else(|| {
-            models.push(json!({"model":row["model"],"records":row["model_records"],"price_marks":{},"local_providers":{},"local_records":0})); models.len()-1
-        });
+        let index = models
+            .iter()
+            .position(|model| model["model"] == row["model"])
+            .unwrap_or_else(|| {
+                models.push(json!({
+                    "model":row["model"], "records":row["model_records"], "price_marks":{},
+                    "local_providers":{}, "local_records":0,
+                    "billable_tokens":{"input":0,"output":0,"cache_read":0,"cache_write":0}
+                }));
+                models.len() - 1
+            });
         let model = &mut models[index];
         let mark = row["mark"].as_str().unwrap();
         let count = row["records"].as_i64().unwrap();
@@ -793,6 +801,11 @@ pub fn pricing(ledger: &Ledger, tz: &str) -> Result<Value> {
             model["local_providers"][&local] =
                 json!(model["local_providers"][&local].as_i64().unwrap_or(0) + count);
             model["local_records"] = json!(model["local_records"].as_i64().unwrap() + count);
+        } else {
+            let tokens = &mut model["billable_tokens"];
+            for key in ["input", "output", "cache_read", "cache_write"] {
+                tokens[key] = json!(tokens[key].as_i64().unwrap() + row[key].as_i64().unwrap());
+            }
         }
     }
     let mut counts = json!({"verified":0,"aggregate":0,"unknown":0,"local":0,"manual":0});

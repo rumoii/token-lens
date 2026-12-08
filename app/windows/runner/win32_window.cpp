@@ -22,7 +22,8 @@ HRESULT ApplyTitleBarTheme(HWND window, bool dark) {
                                &enable_dark_mode, sizeof(enable_dark_mode));
 }
 
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+const wchar_t* const kWindowClassName = Win32Window::IsPreview()
+    ? L"TOKEN_LENS_PREVIEW_WINDOW" : L"FLUTTER_RUNNER_WIN32_WINDOW";
 
 /// Registry key for app theme preference.
 ///
@@ -119,6 +120,10 @@ void WindowClassRegistrar::UnregisterWindowClass() {
 
 Win32Window::Win32Window() {
   ++g_active_window_count;
+}
+
+bool Win32Window::IsPreview() {
+  return ::GetEnvironmentVariableW(L"TOKEN_LENS_PREVIEW_DATA_DIR", nullptr, 0) > 0;
 }
 
 Win32Window::~Win32Window() {

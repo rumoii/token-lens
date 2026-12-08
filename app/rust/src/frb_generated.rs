@@ -3831,6 +3831,8 @@ impl SseDecode for crate::api::stats::StatsModelPrice {
         let mut var_note = <Option<String>>::sse_decode(deserializer);
         let mut var_noteEn = <Option<String>>::sse_decode(deserializer);
         let mut var_localRecords = <i64>::sse_decode(deserializer);
+        let mut var_billableTokens =
+            <crate::api::stats::StatsPriceTokens>::sse_decode(deserializer);
         let mut var_localProviders =
             <std::collections::HashMap<String, i64>>::sse_decode(deserializer);
         let mut var_prices = <Option<crate::api::stats::StatsPrices>>::sse_decode(deserializer);
@@ -3851,6 +3853,7 @@ impl SseDecode for crate::api::stats::StatsModelPrice {
             note: var_note,
             note_en: var_noteEn,
             local_records: var_localRecords,
+            billable_tokens: var_billableTokens,
             local_providers: var_localProviders,
             prices: var_prices,
             tiers: var_tiers,
@@ -3916,6 +3919,22 @@ impl SseDecode for crate::api::stats::StatsPriceTier {
         return crate::api::stats::StatsPriceTier {
             above: var_above,
             prices: var_prices,
+        };
+    }
+}
+
+impl SseDecode for crate::api::stats::StatsPriceTokens {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_input = <i64>::sse_decode(deserializer);
+        let mut var_output = <i64>::sse_decode(deserializer);
+        let mut var_cacheRead = <i64>::sse_decode(deserializer);
+        let mut var_cacheWrite = <i64>::sse_decode(deserializer);
+        return crate::api::stats::StatsPriceTokens {
+            input: var_input,
+            output: var_output,
+            cache_read: var_cacheRead,
+            cache_write: var_cacheWrite,
         };
     }
 }
@@ -5669,6 +5688,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::stats::StatsModelPrice {
             self.note.into_into_dart().into_dart(),
             self.note_en.into_into_dart().into_dart(),
             self.local_records.into_into_dart().into_dart(),
+            self.billable_tokens.into_into_dart().into_dart(),
             self.local_providers.into_into_dart().into_dart(),
             self.prices.into_into_dart().into_dart(),
             self.tiers.into_into_dart().into_dart(),
@@ -5777,6 +5797,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::stats::StatsPriceTier>
     for crate::api::stats::StatsPriceTier
 {
     fn into_into_dart(self) -> crate::api::stats::StatsPriceTier {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::stats::StatsPriceTokens {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.input.into_into_dart().into_dart(),
+            self.output.into_into_dart().into_dart(),
+            self.cache_read.into_into_dart().into_dart(),
+            self.cache_write.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::stats::StatsPriceTokens
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::stats::StatsPriceTokens>
+    for crate::api::stats::StatsPriceTokens
+{
+    fn into_into_dart(self) -> crate::api::stats::StatsPriceTokens {
         self
     }
 }
@@ -7699,6 +7742,7 @@ impl SseEncode for crate::api::stats::StatsModelPrice {
         <Option<String>>::sse_encode(self.note, serializer);
         <Option<String>>::sse_encode(self.note_en, serializer);
         <i64>::sse_encode(self.local_records, serializer);
+        <crate::api::stats::StatsPriceTokens>::sse_encode(self.billable_tokens, serializer);
         <std::collections::HashMap<String, i64>>::sse_encode(self.local_providers, serializer);
         <Option<crate::api::stats::StatsPrices>>::sse_encode(self.prices, serializer);
         <Option<Vec<crate::api::stats::StatsPriceTier>>>::sse_encode(self.tiers, serializer);
@@ -7743,6 +7787,16 @@ impl SseEncode for crate::api::stats::StatsPriceTier {
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         <i64>::sse_encode(self.above, serializer);
         <crate::api::stats::StatsPrices>::sse_encode(self.prices, serializer);
+    }
+}
+
+impl SseEncode for crate::api::stats::StatsPriceTokens {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i64>::sse_encode(self.input, serializer);
+        <i64>::sse_encode(self.output, serializer);
+        <i64>::sse_encode(self.cache_read, serializer);
+        <i64>::sse_encode(self.cache_write, serializer);
     }
 }
 

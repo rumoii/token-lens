@@ -519,6 +519,12 @@ void main() {
     'F1-21 conditional price summary is plain and omits secondary counts',
     () {
       const model = StatsModelPrice(
+        billableTokens: StatsPriceTokens(
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+        ),
         model: 'synthetic-tier',
         records: 8,
         state: 'verified',

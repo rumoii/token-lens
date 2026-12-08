@@ -256,6 +256,18 @@ fn d33_queries_match_node_golden_and_conserve() {
                 let mut expected = row["expected"].clone();
                 // The frozen Node registry cannot include Rust-only sources.
                 match name {
+                    "read.model_price_marks" => {
+                        for group in actual.as_array_mut().unwrap() {
+                            for key in ["input", "output", "cache_read", "cache_write"] {
+                                assert!(group
+                                    .as_object_mut()
+                                    .unwrap()
+                                    .remove(key)
+                                    .unwrap()
+                                    .is_u64());
+                            }
+                        }
+                    }
                     "sources" => {
                         for source in actual["sources"].as_array_mut().unwrap() {
                             let fields = source.as_object_mut().unwrap();
@@ -306,6 +318,8 @@ fn d33_queries_match_node_golden_and_conserve() {
                         }
                         for model in actual["models"].as_array_mut().unwrap() {
                             let fields = model.as_object_mut().unwrap();
+                            let tokens = fields.remove("billable_tokens").unwrap();
+                            assert!(tokens.as_object().unwrap().values().all(Value::is_u64));
                             let note_en = fields.remove("note_en").unwrap();
                             if fields["note"].as_str().is_some_and(|note| !note.is_empty()) {
                                 assert!(note_en.as_str().is_some_and(|note| !note.is_empty()));

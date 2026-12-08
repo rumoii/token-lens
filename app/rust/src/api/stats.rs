@@ -608,6 +608,13 @@ pub struct StatsTimeOfDay {
     pub holidays_through: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StatsPriceTokens {
+    pub input: i64,
+    pub output: i64,
+    pub cache_read: i64,
+    pub cache_write: i64,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StatsModelPrice {
     pub model: Option<String>,
     pub records: i64,
@@ -617,6 +624,7 @@ pub struct StatsModelPrice {
     pub note: Option<String>,
     pub note_en: Option<String>,
     pub local_records: i64,
+    pub billable_tokens: StatsPriceTokens,
     pub local_providers: HashMap<String, i64>,
     pub prices: Option<StatsPrices>,
     pub tiers: Option<Vec<StatsPriceTier>>,

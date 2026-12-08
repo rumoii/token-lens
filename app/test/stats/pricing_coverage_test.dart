@@ -79,6 +79,12 @@ class _ModelPricingGateway extends _PricingGateway {
     models: [
       StatsModelPrice(
         model: 'unknown-demo',
+        billableTokens: StatsPriceTokens(
+          input: 25,
+          output: 15,
+          cacheRead: 0,
+          cacheWrite: 0,
+        ),
         records: 2,
         state: 'unknown',
         billing: 'metered',
@@ -88,6 +94,12 @@ class _ModelPricingGateway extends _PricingGateway {
       ),
       StatsModelPrice(
         model: 'manual-demo',
+        billableTokens: StatsPriceTokens(
+          input: 40,
+          output: 20,
+          cacheRead: 0,
+          cacheWrite: 0,
+        ),
         records: 2,
         state: 'manual',
         billing: 'metered',

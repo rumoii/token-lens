@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:token_lens_app/l10n/app_strings.dart';
+import 'package:token_lens_app/src/rust/frb_generated.dart';
 import 'package:token_lens_app/stats/settings_page.dart';
 import 'package:token_lens_app/stats/preferences.dart';
 import 'package:token_lens_app/stats/theme/palette.dart';
@@ -58,6 +59,12 @@ StatsModelPrice model(
   StatsTimeOfDay? timeOfDay,
   Map<String, int> marks = const {'': 1},
   int local = 0,
+  StatsPriceTokens billableTokens = const StatsPriceTokens(
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+  ),
   String? url,
   StatsManualPrice? manual,
   StatsPrices? listPrices,
@@ -71,6 +78,7 @@ StatsModelPrice model(
   timeOfDay: timeOfDay,
   priceMarks: marks,
   localRecords: local,
+  billableTokens: billableTokens,
   localProviders: local > 0 ? {'ollama': local} : {},
   sourceUrl: url,
   manual: manual,
@@ -232,27 +240,40 @@ Future<void> showPriceEstimate(
   UiPreferences preferences = const UiPreferences(currency: 'USD'),
 }) async {
   const id = 'demo-unpriced-model';
-  final gateway = SettingsGateway([model(id, state: 'unknown', prices: null)])
-    ..copyPrices = [
-      StatsCopyPrice(id: 'catalog-model', prices: prices, baseOnly: false),
-    ]
-    ..usage = [
-      StatsGroup(
-        source: 'claude',
-        model: id,
-        grossTokens:
-            inputTokens +
-            (outputTokens ?? 0) +
-            (cacheReadTokens ?? 0) +
-            (cacheWriteTokens ?? 0),
-        inputTokens: inputTokens,
-        outputTokens: outputTokens,
-        cacheReadTokens: cacheReadTokens,
-        cacheWriteTokens: cacheWriteTokens,
-        unpricedRecords: 1,
-        recordCount: 1,
-      ),
-    ];
+  final gateway =
+      SettingsGateway([
+          model(
+            id,
+            state: 'unknown',
+            prices: null,
+            billableTokens: StatsPriceTokens(
+              input: inputTokens,
+              output: outputTokens ?? 0,
+              cacheRead: cacheReadTokens ?? 0,
+              cacheWrite: cacheWriteTokens ?? 0,
+            ),
+          ),
+        ])
+        ..copyPrices = [
+          StatsCopyPrice(id: 'catalog-model', prices: prices, baseOnly: false),
+        ]
+        ..usage = [
+          StatsGroup(
+            source: 'claude',
+            model: id,
+            grossTokens:
+                inputTokens +
+                (outputTokens ?? 0) +
+                (cacheReadTokens ?? 0) +
+                (cacheWriteTokens ?? 0),
+            inputTokens: inputTokens,
+            outputTokens: outputTokens,
+            cacheReadTokens: cacheReadTokens,
+            cacheWriteTokens: cacheWriteTokens,
+            unpricedRecords: 1,
+            recordCount: 1,
+          ),
+        ];
   await showSettings(tester, gateway, preferences: preferences);
   await tester.tap(priceRow(id));
   await tester.pumpAndSettle();
@@ -348,6 +369,101 @@ List<String> copyFieldValues(WidgetTester tester) => [
 ];
 
 void main() {
+  testWidgets('混合提供方的手填价预估与保存后的账本一致', (t) async {
+    const id = 'mixed-preview-model';
+    final fixture = await t.runAsync(() async {
+      await RustLib.init();
+      final root = await Directory.systemTemp.createTemp('token-lens-price-');
+      try {
+        final log = File(
+          '${root.path}/home/.pi/agent/sessions/demo/test.jsonl',
+        );
+        await log.parent.create(recursive: true);
+        await log.writeAsString(
+          [
+            for (final provider in ['OLLAMA', 'remote'])
+              jsonEncode({
+                'type': 'message',
+                'id': provider,
+                'timestamp': '2026-01-15T12:00:00Z',
+                'message': {
+                  'role': 'assistant',
+                  'model': id,
+                  'provider': provider,
+                  'usage': {
+                    'input': 1000000,
+                    if (provider == 'OLLAMA') ...{
+                      'output': 400000,
+                      'cacheRead': 300000,
+                      'cacheWrite': 200000,
+                    },
+                  },
+                },
+              }),
+          ].join('\n'),
+        );
+        final gateway = RustStatsGateway(
+          await StatsClient.newInstance(
+            dataDir: '${root.path}/data',
+            logsHome: '${root.path}/home',
+          ),
+        );
+        try {
+          await gateway.sync();
+          final prices = await gateway.pricing();
+          final usage = await gateway.breakdown(
+            'source_model',
+            const StatsFilter(),
+          );
+          expect(prices.models.single.localRecords, 1);
+          expect(usage.groups.single.inputTokens, 2000000);
+          await gateway.saveManualPrice(
+            jsonEncode({
+              'model': id,
+              'currency': 'USD',
+              'input': 10,
+              'output': 10,
+              'cacheRead': 10,
+              'cacheWrite': 10,
+            }),
+          );
+          await gateway.sync(trigger: 'pricing');
+          final saved = (await gateway.summary(const StatsFilter()))
+              .totals
+              .costMicros!;
+          expect(saved, 10000000);
+          return (
+            prices: prices,
+            usage: usage,
+            dollars: (saved / 1e6).toStringAsFixed(2),
+          );
+        } finally {
+          await gateway.shutdown();
+        }
+      } finally {
+        await root.delete(recursive: true);
+      }
+    });
+    final gateway = SettingsGateway(fixture!.prices.models)
+      ..usage = fixture.usage.groups;
+    await showSettings(
+      t,
+      gateway,
+      query: 'prices=missing',
+      preferences: const UiPreferences(currency: 'USD'),
+    );
+    await t.tap(find.text('填写价格'));
+    await t.pumpAndSettle();
+    for (var i = 0; i < 4; i++) {
+      await t.enterText(copyField(i), '10');
+    }
+    await t.pumpAndSettle();
+    expect(
+      t.widget<Text>(priceEstimate()).data,
+      contains('1 条记录按这个价算，约 \$${fixture.dollars}（新输入 \$10.00）'),
+    );
+  });
+
   testWidgets('复制菜单按目录顺序搜索并保留现有价格复制规则', (t) async {
     await openCopyPriceDialog(t);
     final trigger = find.byKey(copyTrigger);
@@ -522,7 +638,17 @@ void main() {
   testWidgets('复制基础价、编辑复位、币种和分项预估、Rust 拒绝保留表单', (t) async {
     final gateway =
         SettingsGateway([
-            model('demo-unpriced-model', state: 'unknown', prices: null),
+            model(
+              'demo-unpriced-model',
+              state: 'unknown',
+              prices: null,
+              billableTokens: const StatsPriceTokens(
+                input: 1000000,
+                output: 1000000,
+                cacheRead: 1000000,
+                cacheWrite: 1000000,
+              ),
+            ),
           ])
           ..saveError = 'MODEL_ALREADY_PRICED'
           ..copyPrices = [
