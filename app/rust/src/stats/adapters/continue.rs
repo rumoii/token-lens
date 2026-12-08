@@ -76,6 +76,7 @@ pub(super) fn parse(
         .unwrap_or(basename(identity));
     let session =
         optional(fallback(&[&data["sessionId"], &data["id"]])).unwrap_or_else(|| default.into());
+    let cumulative_key = format!("continue|{session}");
     let sm = data["modelTitle"].as_str().map(str::to_owned);
     let default_time =
         jscompat::normalize_timestamp(fallback(&[&data["dateCreated"], &data["timestamp"]]), zone);
@@ -109,14 +110,16 @@ pub(super) fn parse(
             } else {
                 format!("{}|{ordinal}", time.as_deref().unwrap_or("null"))
             };
-            out.push(event(
+            let mut record = event(
                 "continue",
-                format!("continue|{session}|{id}"),
+                format!("{cumulative_key}|{id}"),
                 session.clone(),
                 model(round, &sm),
                 time,
                 tokens,
-            ));
+            );
+            record["replaces"] = json!([cumulative_key]);
+            out.push(record);
         }
     }
     if out.is_empty() && (data["tokenCount"].is_object() || data["tokenCount"].is_array()) {
@@ -129,7 +132,7 @@ pub(super) fn parse(
         if !empty(&tokens, notes) {
             let mut r = event(
                 "continue",
-                format!("continue|{session}"),
+                cumulative_key,
                 session,
                 sm.filter(|s| !s.is_empty()),
                 default_time,

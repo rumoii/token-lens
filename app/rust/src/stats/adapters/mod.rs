@@ -458,7 +458,7 @@ pub const PARSER_REV: &[(&str, i64)] = &[
     ("openhands", 1),
     ("goose", 5),
     ("zed", 3),
-    ("continue", 3),
+    ("continue", 4),
     ("trae", 4),
     ("copilot", 4),
     ("openclaw", 5),
@@ -512,6 +512,11 @@ mod revision_tests {
                 assert_eq!(super::parser_rev("codex"), 5);
                 continue;
             }
+            if row["source"] == "continue" {
+                assert_eq!(row["expected"], 3);
+                assert_eq!(super::parser_rev("continue"), 4);
+                continue;
+            }
             assert_eq!(
                 super::parser_rev(row["source"].as_str().unwrap()),
                 row["expected"].as_i64().unwrap(),
@@ -541,7 +546,17 @@ mod b2_tests {
                 } else {
                     let (mut records, notes) = result.unwrap_or_else(|e| panic!("{file}: {e}"));
                     strip_unknown_timings(&mut records);
-                    assert_eq!(json!(records), row["records"], "records {file}");
+                    let mut expected = row["records"].clone();
+                    if row["source"] == "continue" {
+                        for record in expected.as_array_mut().unwrap() {
+                            if record["kind"] == "event" {
+                                assert!(record.get("replaces").is_none());
+                                let session = record["session_id"].as_str().unwrap();
+                                record["replaces"] = json!([format!("continue|{session}")]);
+                            }
+                        }
+                    }
+                    assert_eq!(json!(records), expected, "records {file}");
                     assert_eq!(notes, row["notes"], "notes {file}");
                 }
             } else if row["type"] == "identity" {
@@ -929,6 +944,10 @@ mod ledger_b2_tests {
             .filter(|r| r["type"] == "ledger_row")
             .map(|r| {
                 let mut row = r["expected"].clone();
+                if row["source"] == "continue" {
+                    assert_eq!(row["parser_rev"], 3);
+                    row["parser_rev"] = json!(4);
+                }
                 crate::stats::update_golden_price_version(&mut row);
                 row["source_file"] =
                     json!(native_golden_path(row["source_file"].as_str().unwrap()));

@@ -1,6 +1,9 @@
 use super::*;
 use std::fs;
 
+#[path = "continue_sync_tests.rs"]
+mod continue_sync_tests;
+
 struct Fixture {
     root: tempfile::TempDir,
     home: std::path::PathBuf,

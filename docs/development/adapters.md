@@ -66,7 +66,7 @@ cache_write_tokens
 | 12 | `opencode` | `opencode\|<session>\|<行 id>`；无 id 用文件 hash+时间+查询序号 | `time_updated` | 输出须并入 reasoning | 事件 | project_key 按 session_id 取 v1 session.directory / v2 session_v2.directory，经 projectFromCwd 规范化，无目录存 NULL；目录随会话移动，不还原历史目录；回退键依赖查询顺序；缺模型存 NULL；OPENCODE_DB 已设置时只发现指定普通文件，不回退默认或历史库；不扫描渠道库或 opencode-next.db，渠道库需显式指定，以免混入备份或迁移残留 | B |
 | 13 | `goose` | `goose\|<session>` | `created_at` | 只计明确的累计 input/output | **累计** | `total - input - output` 分类未知，不入账；缓存为 NULL，只有 total 时不产出；缺模型存 NULL | B |
 | 14 | `zed` | `zed\|<thread id>` | `updated_at` | 缓存包含关系未明确，保持原取值 | **累计** | 规格仅列字段，未说明 input 含缓存读还是读写；payload 可压缩，跳过 imported；缺模型存 NULL | B |
-| 15 | `continue` | 逐轮 `…\|<轮 id>`；顶层汇总 `continue\|<session>` | `dateCreated` | 各输入候选字段的缓存包含关系待确认 | 事件 / 累计 | 规格未说明 `promptTokens`、`usage.prompt_tokens`、`tokenCount.input` 的包含关系，暂不扣减；缺模型存 NULL | B |
+| 15 | `continue` | 逐轮 `…\|<轮 id>`；顶层汇总 `continue\|<session>` | `dateCreated` | 各输入候选字段的缓存包含关系待确认 | 事件 / 累计 | 从 rev 4 起，逐轮记录用 `replaces` 停用同会话的旧汇总。规格未说明 `promptTokens`、`usage.prompt_tokens`、`tokenCount.input` 的包含关系，暂不扣减；缺模型存 NULL | B |
 | 16 | `trae` | JSON 用文件 hash+条目位置；JSONL 保留 message_id 或时间+序号 | `usage_time` | 缓存取值保持既有口径 | 事件 / 累计 | 带 session_id 的 JSON 条目仍是累计；多个条目各有身份，重排无法跟随；row.id 语义待确认；缺模型存 NULL | B |
 | 17 | `copilot` | 明细 `…\|<行 id>`（表无 `id` 列时用时间+序号）；会话表 `copilot\|<session>` | `created_at` | 输出须并入 reasoning | 事件 / 累计 | 同目录两库按会话优先有效明细；data.db 每次补充无明细会话，不是一次性基线；缺模型存 NULL | B |
 | 18 | `openclaw` | `openclaw\|c<内容 sha256>`，不含用量、路径或会话 | 消息时刻 | 四项分开报 | 事件 | 相同内容身份的归档/活跃副本只计一次；时间、原始编号、角色、正文与工具调用都相同的事件无法区分；缺模型存 NULL | B |
