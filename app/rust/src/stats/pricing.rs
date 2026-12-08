@@ -27,31 +27,42 @@ pub(crate) struct EffectivePrices {
 
 impl EffectivePrices {
     pub(crate) fn load(directory: Option<&Path>) -> Self {
-        let downloaded = directory.and_then(|dir| {
-            let log = crate::diagnostics::RuntimeLog::new(dir, None);
-            match std::fs::read_to_string(dir.join(DOWNLOAD_FILE)) {
-                Ok(text) => match parse_catalog(&text) {
-                    Some(value) if newer_than_builtin(&value) => Some(value),
-                    Some(_) => {
-                        log.write("INFO", "pricing", "ignoring price catalog: older");
-                        None
-                    }
-                    None => {
-                        log.write("WARN", "pricing", "ignoring price catalog: invalid");
-                        None
-                    }
-                },
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                Err(_) => {
-                    log.write("WARN", "pricing", "ignoring price catalog: read failed");
+        let log = directory.map(|dir| crate::diagnostics::RuntimeLog::new(dir, None));
+        Self::load_with_log(directory, log.as_ref())
+    }
+
+    pub(crate) fn load_with_log(
+        directory: Option<&Path>,
+        log: Option<&crate::diagnostics::RuntimeLog>,
+    ) -> Self {
+        let Some(dir) = directory else {
+            return Self::from_parts(None, BTreeMap::new());
+        };
+        let report = |level: &str, reason: &str| {
+            if let Some(log) = log {
+                log.write(level, "pricing", reason);
+            }
+        };
+        let downloaded = match std::fs::read_to_string(dir.join(DOWNLOAD_FILE)) {
+            Ok(text) => match parse_catalog(&text) {
+                Some(value) if newer_than_builtin(&value) => Some(value),
+                Some(_) => {
+                    report("INFO", "ignoring price catalog: older");
                     None
                 }
+                None => {
+                    report("WARN", "ignoring price catalog: invalid");
+                    None
+                }
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => {
+                report("WARN", "ignoring price catalog: read failed");
+                None
             }
-        });
-        Self::from_parts(
-            downloaded,
-            directory.map(store::read_manual).unwrap_or_default(),
-        )
+        };
+        let manual = store::read_manual(dir, |reason| report("WARN", reason));
+        Self::from_parts(downloaded, manual)
     }
 
     fn from_parts(downloaded: Option<Value>, manual: BTreeMap<String, Value>) -> Self {

@@ -45,7 +45,7 @@ class SourcesGateway extends FakeStatsGateway {
   StatsSourceRun? run;
   String? sourcesError, monthError;
   int sourceReads = 0, monthReads = 0;
-  int cachedFiles = 0, skippedFiles = 0;
+  int fileCount = 5, cachedFiles = 0, skippedFiles = 0;
   String? lastTrigger;
   final monthFilters = <StatsFilter>[];
   List<String> anomalies = [];
@@ -88,8 +88,8 @@ class SourcesGateway extends FakeStatsGateway {
       repriced: 0,
       counts: zeroCounts,
       anomalies: anomalies,
-      fileCount: 5,
-      parsedFiles: 5 - cachedFiles - skippedFiles,
+      fileCount: fileCount,
+      parsedFiles: fileCount - cachedFiles - skippedFiles,
       cachedFiles: cachedFiles,
       skippedFiles: skippedFiles,
       durationMs: 1200,
@@ -231,6 +231,19 @@ void main() {
     );
     expect(sourceText('另有 3 个文件所在的工具没有任何变化，这次没有重新处理。'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('同一工具的 32 个文件只解析 1 个时显示 31 个没变', (tester) async {
+    final fake = SourcesGateway()
+      ..fileCount = 32
+      ..cachedFiles = 31;
+    await mount(tester, fake);
+    await tester.tap(syncButton('立即同步'));
+    await tester.pumpAndSettle();
+    expect(
+      sourceText('同步完成：扫描 32 个文件，其中 31 个没变（沿用上次结果），新增 2 条，有变化的 1 条，用时 1.2 秒。'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('旧例：同步成功后显示计数和友好工具名', (tester) async {

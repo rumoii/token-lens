@@ -1566,7 +1566,7 @@ fn sync_profiled(
         phases.reprice_ns = start.elapsed().as_nanos() as u64;
         totals["repriced"] = json!(repriced);
         totals["parsedFiles"] = json!(phases.parsed_files);
-        totals["cachedFiles"] = json!(phases.cached_files);
+        totals["cachedFiles"] = json!(phases.cached_files + phases.index_hits);
         totals["skippedFiles"] = json!(phases.skipped_files);
         if indexes.usable {
             indexes.check_external_write(&ledger)?;

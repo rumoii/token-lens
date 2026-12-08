@@ -131,6 +131,81 @@ fn cli_sync_preserves_ffi_manual_and_downloaded_prices() {
 }
 
 #[test]
+fn overview_and_cli_count_same_named_sessions_per_tool() {
+    use rust_lib_token_lens::api::stats::{StatsClient, StatsFilter};
+
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path().join("data");
+    let home = temp.path().join("home");
+    let client = StatsClient::new(
+        data.to_string_lossy().into_owned(),
+        Some(home.to_string_lossy().into_owned()),
+    )
+    .unwrap();
+    let db = Connection::open(data.join("ledger.db")).unwrap();
+    for (key, source, session) in [
+        ("first", "claude", Some("shared")),
+        ("again", "claude", Some("shared")),
+        ("other-tool", "codex", Some("shared")),
+        ("unassigned", "codex", None),
+    ] {
+        db.execute(
+            "INSERT INTO usage_records(record_key,content_hash,source,session_id,observed_at,kind,input_tokens)
+             VALUES (?1,?1,?2,?3,'2026-03-30T12:00:00Z','event',10)",
+            rusqlite::params![key, source, session],
+        ).unwrap();
+    }
+    let filter = StatsFilter::default();
+    let listed = client.sessions(None, None, filter.clone(), 0).unwrap();
+    assert_eq!(listed.items.len(), 2);
+    let cli_summary = success(
+        cli(Some(&data), Some(&home), &["summary", "--period", "all"]),
+        "summary",
+    );
+    assert_eq!(cli_summary["data"]["session_count"], 2);
+    assert_eq!(client.summary(filter, 0).unwrap().activity.sessions, 2);
+}
+
+#[test]
+fn read_commands_leave_price_files_and_directory_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let seed = temp.path().join("seed");
+    let home = temp.path().join("home");
+    fs::create_dir(&home).unwrap();
+    success(cli(Some(&seed), Some(&home), &["sync"]), "sync");
+    let seed_db = Connection::open(seed.join("ledger.db")).unwrap();
+    for command in ["status", "summary"] {
+        let data = temp.path().join(command);
+        fs::create_dir(&data).unwrap();
+        // A standalone snapshot starts with no SQLite sidecars or runtime logs.
+        seed_db
+            .execute("VACUUM INTO ?", [data.join("ledger.db").to_str().unwrap()])
+            .unwrap();
+        let mut older: Value =
+            serde_json::from_str(include_str!("../src/stats/pricing-catalog.json")).unwrap();
+        older["publishedAt"] = json!("2026-01-01");
+        fs::write(data.join("price-catalog.json"), older.to_string()).unwrap();
+        fs::write(data.join("manual-prices.json"), b"{invalid").unwrap();
+        let file_hashes = || {
+            fs::read_dir(&data)
+                .unwrap()
+                .map(|entry| {
+                    let entry = entry.unwrap();
+                    (
+                        entry.file_name(),
+                        Sha256::digest(fs::read(entry.path()).unwrap()),
+                    )
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let before = file_hashes();
+        success(cli(Some(&data), Some(&home), &[command]), command);
+        assert!(!data.join("logs").exists(), "{command} created logs");
+        assert_eq!(file_hashes(), before, "{command}");
+    }
+}
+
+#[test]
 fn normal_cli_exit_flushes_runtime_logs() {
     use fs2::FileExt;
     use std::{
@@ -144,6 +219,12 @@ fn normal_cli_exit_flushes_runtime_logs() {
     let logs = data.join("logs");
     fs::create_dir(&home).unwrap();
     fs::create_dir_all(&logs).unwrap();
+    fs::write(
+        data.join("price-catalog.json"),
+        include_str!("../src/stats/pricing-catalog.json"),
+    )
+    .unwrap();
+    fs::write(data.join("manual-prices.json"), b"{invalid").unwrap();
     let lock = fs::File::create(logs.join(".writer.lock")).unwrap();
     FileExt::lock_exclusive(&lock).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_token-lens-cli"))
@@ -179,6 +260,8 @@ fn normal_cli_exit_flushes_runtime_logs() {
         .join("");
     assert!(logs.contains("end durationMs="), "{logs}");
     assert!(logs.contains("phases "), "{logs}");
+    assert!(logs.contains("ignoring price catalog: older"), "{logs}");
+    assert!(logs.contains("ignoring manual prices: invalid"), "{logs}");
 }
 
 #[test]

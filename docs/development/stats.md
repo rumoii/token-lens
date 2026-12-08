@@ -167,6 +167,8 @@ SQLite 来源（hermes、cursor 数据库、opencode、kilo、goose、zed、copi
 
 **同步结果**：`parsedFiles` 是交给适配器解析的文件数（含 SQLite 和读取失败项），`cachedFiles` 是本轮处理的来源里沿用缓存的文件数，`skippedFiles` 是整源跳过的文件数，`fileCount` 是发现的文件总数。整源跳过的文件不计入用量计数。完成 settle 后跳过写事务的文件，其记录照常计入 `attempted` 和 `unchanged`。仅在 `sync phases` 里记录实际交给写入器的 `writeRecords`、已提交的文件事务数 `writeTransactions`、省掉的文件事务数 `writeSkippedFiles` 和判断耗时 `writeSkipCheckNs`。Node golden 用 `reread` 运行。增量同步对照器用两份独立账本比较普通同步与 `no_cache` 的用量和计时全列及汇总。
 
+同步回执和 `ingest_run_files.cached_files` 都将两种沿用方式相加。阶段日志分开记录：`cachedFiles` 是读取缓存内容的文件数，`indexHits` 是通过索引直接沿用结果的文件数。旧版保存的运行记录只计入前者，保留其原值。
+
 **v7 迁移与回退**：锁内读到 v6 时，先检查上述四张缓存表的名称。任一名称已存在即返回 `ledger_corrupt`，错误详情指出冲突对象；重复打开也不会生成备份或修改版本。正常 v6 按与 v5 相同的方式保存 `ledger-v6-YYYY-MM-DD-<毫秒时间>-<序号>.db`，再在本事务中创建四张表、提交版本 7，并记录 `migration schema=6->7`。任一步备份失败都保留该步开始时的版本，排除故障后重开可继续迁移。升级后的首次同步完整读取。旧版回退及错版账本恢复见 [桌面应用恢复说明](../../app/README.md#运行与回退)。
 
 统计代码放在 `app/rust/src/stats/`，和新闻代码互不依赖：

@@ -23,6 +23,8 @@ token-lens-cli [--data-dir ABSOLUTE] [--project-paths] [--pretty] COMMAND
 | `sync` | `attempted`、`inserted`、`updated`、`unchanged`、`rejected`、`repriced`、`file_count`、`parsed_files`、`cached_files`、`skipped_files`、`duration_ms` |
 | `--help`、`--version` | `usage`、`version`。不需要账本 |
 
+`sync.data.cached_files` 包括本轮处理的工具中通过缓存内容或索引沿用结果的文件。`skipped_files` 单独统计整个工具都跳过的文件。两者之和是沿用的文件总数。
+
 `last_sync` 含 `started_at`、`finished_at`、`status`、`trigger`、`age_seconds` 及 `counts`。账本没有同步历史时为 `null`。旧同步历史的触发方式和每工具同步结果可以是 `null`。未处理某工具的同步不覆盖该工具已有的结果。
 
 `summary`、`breakdown` 和 `sessions` 接受 `--period today|week|month|all|yesterday|lastWeek|lastMonth|last7|last30`，默认 `month`，名字与应用的时段参数相同。也可传入 `--from YYYY-MM-DD --to YYYY-MM-DD`，首尾日期均包含。按系统时区处理，周从周一开始，周和月截至当天。`yesterday` 是昨天；`lastWeek` 是上一个完整的周一到周日；`lastMonth` 是上一个完整的自然月；`last7`、`last30` 是含今天在内的 7 天、30 天。输出的 `query.period` 原样写参数值，`from`、`to` 写实际日期。三条命令都支持 `--tool`、`--model`、`--project`。项目筛选接受完整匹配路径、项目名称或消歧后的显示名称。存在完全匹配的路径时优先采用该路径。
@@ -86,7 +88,7 @@ token-lens-cli [--data-dir ABSOLUTE] [--project-paths] [--pretty] COMMAND
 | 3 | `sync_busy` | 同步锁已被占用 |
 | 4 | `failed` | 其余执行失败 |
 
-只读命令用 SQLite 只读连接读取版本 7 的账本，支持打开应用写入的 WAL。它们不触发同步或迁移，也不写运行日志。`sync` 走应用的同步入口、跨进程锁、升级备份和运行日志，触发方式为 `cli`。
+只读命令用 SQLite 只读连接读取版本 7 的账本，支持打开应用写入的 WAL。它们不触发同步或迁移，也不写运行日志。下载表过期或价格文件无效时，查询使用其余有效价格，静默忽略相应文件。`sync` 走应用的同步入口、跨进程锁、升级备份和运行日志，触发方式为 `cli`。
 
 同一 `format_version` 只增加字段。改名、删字段或改语义时增加版本号。客户端应容忍未知字段。
 

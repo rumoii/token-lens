@@ -773,7 +773,8 @@ fn oversized_index_disables_later_sources_in_the_same_round() {
     }
     let (_, (receipt, hot)) = oracle.compare_all("the first source exhausts the budget");
     assert_eq!(hot["indexHits"], 3);
-    assert_eq!(receipt["cachedFiles"], 3);
+    assert_eq!(hot["cachedFiles"], 3);
+    assert_eq!(receipt["cachedFiles"], 6);
     assert_eq!(hot["indexMemoryBytes"], 0);
 }
 
@@ -816,6 +817,29 @@ fn persistent_hot_round_only_decodes_an_affected_cache_hit() {
         assert_eq!(phases["cacheDecodedBytes"], bytes, "{source:?}");
         assert_eq!(phases["affectedFiles"], 2, "{source:?}");
         assert_eq!(phases["indexHits"], 30, "{source:?}");
+        let receipt: crate::api::stats::StatsSync = serde_json::from_value(result.clone()).unwrap();
+        assert_eq!(receipt.file_count, 32);
+        assert_eq!(receipt.parsed_files, 1);
+        assert_eq!(
+            receipt.cached_files + receipt.skipped_files,
+            31,
+            "{source:?}"
+        );
+        assert_eq!(receipt.skipped_files, 0);
+        assert_eq!(
+            crate::stats::output::sync_data(&receipt)["cached_files"],
+            31
+        );
+        let saved: i64 = oracle
+            .ledger(2)
+            .db
+            .query_row(
+                "SELECT cached_files FROM ingest_run_files ORDER BY run_id DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(saved, 31);
         assert_eq!(result["attempted"], 33, "{source:?}");
         assert_eq!(result["unchanged"], 32, "{source:?}");
         assert_eq!(result["counts"]["cross_file_copies"], 1, "{source:?}");

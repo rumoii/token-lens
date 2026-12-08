@@ -459,8 +459,8 @@ impl Ledger {
             Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(|e| {
                 ReadOpenError::Unavailable(crate::startup_error::sqlite_open_error(e, path, false))
             })?;
-        let ledger = Self::from_connection(db, clock, path);
-        Ok(ledger)
+        let prices = EffectivePrices::load_with_log(path.parent(), None);
+        Ok(Self::from_connection(db, clock, prices))
     }
 
     pub(crate) fn check_read_version(&self) -> std::result::Result<(), ReadOpenError> {
@@ -507,18 +507,19 @@ impl Ledger {
         if current < LEDGER_VERSION {
             migrate(&db, path, &clock)?;
         }
-        Ok(Self::from_connection(db, clock, path))
+        let directory = path.parent().filter(|_| path != Path::new(":memory:"));
+        Ok(Self::from_connection(
+            db,
+            clock,
+            EffectivePrices::load(directory),
+        ))
     }
 
-    fn from_connection(db: Connection, clock: Clock, path: &Path) -> Self {
+    fn from_connection(db: Connection, clock: Clock, prices: EffectivePrices) -> Self {
         Self {
             db,
             clock,
-            prices: EffectivePrices::load(
-                (path != Path::new(":memory:"))
-                    .then(|| path.parent())
-                    .flatten(),
-            ),
+            prices,
             prune_cache: Default::default(),
             timing_revisions: Default::default(),
         }

@@ -736,6 +736,17 @@ mod ledger_b3_tests {
             if row["type"] == "query" {
                 crate::stats::update_golden_price_version(&mut row["expected"]);
                 let mut actual = if row["fn"] == "summary" {
+                    let sessions: std::collections::HashSet<_> = expected
+                        .iter()
+                        .filter(|record| record["active"] == 1)
+                        .filter_map(|record| {
+                            Some((
+                                record["source"].as_str().unwrap(),
+                                record["session_id"].as_str()?,
+                            ))
+                        })
+                        .collect();
+                    row["expected"]["activity"]["sessions"] = json!(sessions.len());
                     service::summary(&ledger, &json!({}), 480, "Asia/Shanghai")
                 } else {
                     service::breakdown(&ledger, &json!({"by":"source"}), 480, "Asia/Shanghai")
@@ -930,6 +941,17 @@ mod ledger_b2_tests {
             if row["type"] == "query" {
                 crate::stats::update_golden_price_version(&mut row["expected"]);
                 let mut actual = if row["fn"] == "summary" {
+                    let sessions: std::collections::HashSet<_> = expected
+                        .iter()
+                        .filter(|record| record["active"] == 1)
+                        .filter_map(|record| {
+                            Some((
+                                record["source"].as_str().unwrap(),
+                                record["session_id"].as_str()?,
+                            ))
+                        })
+                        .collect();
+                    row["expected"]["activity"]["sessions"] = json!(sessions.len());
                     service::summary(&ledger, &json!({}), 480, "Asia/Shanghai")
                 } else {
                     service::breakdown(&ledger, &json!({"by":"source"}), 480, "Asia/Shanghai")

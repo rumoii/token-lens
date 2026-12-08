@@ -269,6 +269,7 @@ fn time_service(
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or("model");
+    let _snapshot = ledger.db.unchecked_transaction()?;
     let raw = if grouped {
         ledger.timeseries_grouped(granularity, by, &filter)?
     } else {

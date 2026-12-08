@@ -47,9 +47,9 @@ pub(crate) fn remove_download(data: &Path) -> Result<()> {
     remove(data, DOWNLOAD_FILE)
 }
 
-pub(super) fn read_manual(data: &Path) -> BTreeMap<String, Value> {
+pub(super) fn read_manual(data: &Path, warn: impl Fn(&str)) -> BTreeMap<String, Value> {
     let invalid = |reason| {
-        crate::diagnostics::RuntimeLog::new(data, None).write("WARN", "pricing", reason);
+        warn(reason);
         BTreeMap::new()
     };
     let text = match std::fs::read_to_string(data.join(MANUAL_FILE)) {

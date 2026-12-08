@@ -26,7 +26,7 @@ const SUMS:&str="count(*) AS record_count,sum(input_tokens) AS input_tokens,sum(
 const REQUESTS: &str = "nullif(sum(kind='event'),0) AS request_count";
 const EXCLUDE_SOURCES: &str = "source NOT IN (SELECT value FROM json_each(?) WHERE type='text')";
 const SESSION_COUNT: &str =
-    "count(DISTINCT CASE WHEN session_id IS NOT NULL THEN json_array(source,session_id) END) AS session_count";
+    "count(DISTINCT CASE WHEN session_id IS NOT NULL THEN json_array(source,session_id) END)";
 
 const EVENT_GROSS: &str = "coalesce(sum(CASE WHEN kind='event' THEN input_tokens END),0)+coalesce(sum(CASE WHEN kind='event' THEN output_tokens END),0)+coalesce(sum(CASE WHEN kind='event' THEN cache_read_tokens END),0)+coalesce(sum(CASE WHEN kind='event' THEN cache_write_tokens END),0) AS event_gross_tokens";
 
@@ -204,7 +204,7 @@ impl Ledger {
             rows(
                 &self.db,
                 &format!(
-                    "SELECT {SUMS},{REQUESTS},{SESSION_COUNT},min(observed_at) AS started_at,
+                    "SELECT {SUMS},{REQUESTS},{SESSION_COUNT} AS session_count,min(observed_at) AS started_at,
             max(coalesce(ended_at,observed_at)) AS last_seen_at,
             CASE WHEN count(DISTINCT project_key)=1 THEN max(project_key) END AS project_key
             FROM usage_records WHERE {clause}"
@@ -231,7 +231,7 @@ impl Ledger {
         Ok(rows(
             &self.db,
             &format!(
-                "SELECT {column} AS bucket,{SUMS},{REQUESTS},{SESSION_COUNT}
+                "SELECT {column} AS bucket,{SUMS},{REQUESTS},{SESSION_COUNT} AS session_count
             FROM usage_records WHERE {clause} GROUP BY bucket ORDER BY bucket IS NULL,bucket"
             ),
             &args,
@@ -604,6 +604,10 @@ impl Ledger {
             }
             *row = shape(row.clone());
         }
+        #[cfg(test)]
+        if let Some(commit) = d33_tests::AFTER_TIME_POINTS.take() {
+            commit();
+        }
         let raw = rows(&self.db, &format!("SELECT {SUMS} FROM usage_records WHERE {clause} AND (kind='cumulative' AND NOT {same})"), &args)?.remove(0);
         let unallocated = if raw["record_count"].as_i64().unwrap_or(0) > 0 {
             let mut value = shape(raw);
@@ -837,7 +841,7 @@ impl Ledger {
     }
     pub fn activity(&self, filter: &Value) -> Result<Value> {
         let (clause, args) = scope(self, filter)?;
-        let mut row=rows(&self.db,&format!("SELECT count(DISTINCT session_id) AS sessions,sum(kind='event') AS turns,sum(coalesce(input_tokens,0)) AS input_tokens,sum(coalesce(cache_read_tokens,0)) AS cache_read_tokens,min(observed_at) AS first_seen,max(coalesce(ended_at,observed_at)) AS last_seen FROM usage_records WHERE {clause}"),&args)?.remove(0);
+        let mut row=rows(&self.db,&format!("SELECT {SESSION_COUNT} AS sessions,sum(kind='event') AS turns,sum(coalesce(input_tokens,0)) AS input_tokens,sum(coalesce(cache_read_tokens,0)) AS cache_read_tokens,min(observed_at) AS first_seen,max(coalesce(ended_at,observed_at)) AS last_seen FROM usage_records WHERE {clause}"),&args)?.remove(0);
         for name in ["sessions", "turns", "input_tokens", "cache_read_tokens"] {
             if row[name].is_null() {
                 row[name] = json!(0);
@@ -913,6 +917,55 @@ mod d33_tests {
     use super::*;
     use crate::stats::{clock::Clock, pricing};
     use std::path::Path;
+
+    thread_local! {
+        pub(super) static AFTER_TIME_POINTS: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+    }
+
+    #[test]
+    fn trend_reads_one_snapshot_when_a_cumulative_record_crosses_midnight() {
+        use crate::stats::service::{matrix, timeseries};
+        for (query, key) in [
+            (
+                timeseries as fn(&Ledger, &Value, i32, &str) -> Result<Value>,
+                "points",
+            ),
+            (matrix, "rows"),
+        ] {
+            let temp = tempfile::tempdir().unwrap();
+            let path = temp.path().join("ledger.db");
+            let reader = Ledger::open(&path, Clock::Fixed(1768478400000)).unwrap();
+            let writer = rusqlite::Connection::open(&path).unwrap();
+            reader
+                .batch(
+                    &[json!({
+                        "record_key":"sample","source":"codex","kind":"cumulative","model":"demo",
+                        "observed_at":"2026-01-15T12:00:00Z","ended_at":"2026-01-15T13:00:00Z",
+                        "input_tokens":40
+                    })],
+                    None,
+                    None,
+                    &[],
+                    pricing::cost_of,
+                )
+                .unwrap();
+            AFTER_TIME_POINTS.set(Some(Box::new(move || {
+                let updated = writer.execute(
+                    "UPDATE usage_records SET ended_at='2026-01-16T13:00:00Z' WHERE record_key='sample'",
+                    [],
+                ).unwrap();
+                assert_eq!(updated, 1);
+            })));
+            let params = json!({"granularity":"day"});
+            let result = query(&reader, &params, 0, "UTC").unwrap();
+            let allocated = result[key][0]["gross_tokens"].as_i64().unwrap();
+            let unallocated = result["unallocated"]["gross_tokens"].as_i64().unwrap_or(0);
+            assert_eq!(allocated + unallocated, 40, "{key}");
+            let next = query(&reader, &params, 0, "UTC").unwrap();
+            assert_eq!(next[key], json!([]));
+            assert_eq!(next["unallocated"]["gross_tokens"], 40);
+        }
+    }
 
     #[test]
     fn f1_prices_sort_by_displayed_tokens_then_model() {
