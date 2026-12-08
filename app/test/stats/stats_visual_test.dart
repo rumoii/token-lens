@@ -35,6 +35,7 @@ void main() {
             fake,
             clock: () => demoNow,
             preferences: UiPreferences(
+              onboarded: true,
               period: StatsPeriod(period),
               appearance: dark ? 'dark' : 'light',
             ),

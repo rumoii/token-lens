@@ -122,7 +122,7 @@ Future<StatsController> mountS3(
   final c = StatsController(
     gateway,
     clock: () => demoNow,
-    preferences: UiPreferences(language: language),
+    preferences: UiPreferences(language: language, onboarded: true),
   );
   addTearDown(c.dispose);
   await c.load();

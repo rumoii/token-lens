@@ -12,7 +12,6 @@ import 'stats/logic/pricing_update.dart';
 import 'stats/logic/tools.dart';
 import 'stats/preferences.dart';
 import 'news_controller.dart';
-import 'runtime_errors.dart';
 import 'update/update_check.dart';
 import 'update/update_controller.dart';
 
@@ -355,23 +354,7 @@ class StatsController extends ChangeNotifier {
 
   Future<bool?> _readOnboardingRequired() async {
     if (_closed) return null;
-    if (preferences.onboarded) return false;
-    try {
-      final summary = await gateway.summary(const StatsFilter());
-      return _closed ? null : summary.totals.recordCount <= 0;
-    } catch (error, stack) {
-      if (_closed) return null;
-      unawaited(
-        writeRuntimeEvent(
-          () => gateway.logError(
-            'onboarding-summary',
-            error.toString(),
-            stack.toString(),
-          ),
-        ),
-      );
-      return true;
-    }
+    return !preferences.onboarded;
   }
 
   Future<void> start() async {

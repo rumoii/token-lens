@@ -14,6 +14,7 @@ import 'package:token_lens_app/stats/widgets/primitives.dart';
 import 'package:token_lens_app/stats/widgets/settings_display.dart';
 import 'package:token_lens_app/stats_controller.dart';
 import 'package:token_lens_app/stats_gateway.dart';
+import 'package:token_lens_app/update/update_check.dart';
 
 import '../support/fake_news_gateway.dart';
 import 'demo_visual_support.dart'
@@ -27,8 +28,6 @@ class OnboardingGateway extends FakeStatsGateway
   }
   final scans = <bool>[];
   final summaries = <StatsFilter>[];
-  bool firstSummaryFails = false;
-  Completer<void>? firstSummaryBarrier;
   int startupSyncs = 0;
   List<StatsDiscoveredSource> found = const [
     StatsDiscoveredSource(source: 'codex', files: 2),
@@ -63,10 +62,6 @@ class OnboardingGateway extends FakeStatsGateway
   @override
   Future<StatsSummary> summary(StatsFilter filter) async {
     summaries.add(filter);
-    if (summaries.length == 1 && filter.from == null && filter.to == null) {
-      if (firstSummaryFails) throw StateError('fixture summary offline');
-      await firstSummaryBarrier?.future;
-    }
     return super.summary(filter);
   }
 
@@ -129,6 +124,7 @@ Future<void> mount(
   StatsController controller, {
   bool dark = false,
   bool reduced = true,
+  bool settle = true,
   double width = 720,
   TargetPlatform platform = TargetPlatform.android,
 }) async {
@@ -151,7 +147,7 @@ Future<void> mount(
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) await tester.pumpAndSettle();
 }
 
 StatsController own(
@@ -438,97 +434,115 @@ void main() {
     await mount(tester, own(g));
     expect(find.text('欢迎使用 Token Lens'), findsOneWidget);
     expect(find.text('application shell'), findsNothing);
-    expect(g.summaries.single.from, isNull);
-    expect(g.summaries.single.to, isNull);
+    expect(g.summaries, isEmpty);
     expect(g.syncs, 0);
   });
-  for (final (scenario, onboarded) in [('已完成引导', true), ('非空旧账本', false)]) {
-    testWidgets('$scenario 直接进入应用并启动同步和新闻', (tester) async {
-      final g = OnboardingGateway()..empty = onboarded;
+  testWidgets('已完成引导直接进入应用并启动同步和新闻', (tester) async {
+    final g = OnboardingGateway();
+    final news = startupNews();
+    final newsController = ownNews(tester, news);
+    final c = own(
+      g,
+      preferences: const UiPreferences(
+        onboarded: true,
+        autoCheckUpdates: false,
+      ),
+      news: newsController,
+    );
+    try {
+      await mount(tester, c);
+      expect(find.text('application shell'), findsOneWidget);
+      expect(find.text('欢迎使用 Token Lens'), findsNothing);
+      expect(g.scans, isEmpty);
+      expect(g.summaries, isEmpty);
+      await c.start();
+      await tester.pumpAndSettle();
+      expect((g.startupSyncs, g.syncs, news.refreshCalls), (1, 1, 1));
+    } finally {
+      await Future.wait([c.shutdown(), newsController.shutdown()]);
+    }
+  });
+  for (final localOnly in [true, false]) {
+    testWidgets('非空旧账本重走引导并按选择启动请求 localOnly=$localOnly', (tester) async {
+      final g = OnboardingGateway()..empty = false;
       final news = startupNews();
       final newsController = ownNews(tester, news);
-      final c = own(
+      var pricingRequests = 0, updateRequests = 0;
+      final c = StatsController(
         g,
-        preferences: UiPreferences(
-          onboarded: onboarded,
-          autoCheckUpdates: false,
-        ),
+        preferences: UiPreferences(newsEnabled: localOnly),
         news: newsController,
+        pricingRequest: (_, _, _) async {
+          pricingRequests++;
+          return const UpdateResponse(503, '');
+        },
+        updateRequest: (_, _, _) async {
+          updateRequests++;
+          return const UpdateResponse(404, '');
+        },
       );
+      addTearDown(c.dispose);
       try {
-        await mount(tester, c);
-        expect(find.text('application shell'), findsOneWidget);
-        expect(find.text('欢迎使用 Token Lens'), findsNothing);
-        expect(g.scans, isEmpty);
-        expect(g.summaries, hasLength(onboarded ? 0 : 1));
         await c.start();
-        await tester.pumpAndSettle();
-        expect((g.startupSyncs, g.syncs, news.refreshCalls), (1, 1, 1));
-        expect(c.preferences.onboarded, onboarded);
-      } finally {
-        await Future.wait([c.shutdown(), newsController.shutdown()]);
-      }
-    });
-  }
-  for (final (scenario, firstSummaryFails) in [
-    ('正常空账本', false),
-    ('仅首次摘要失败', true),
-  ]) {
-    testWidgets('$scenario 等待用户开始后才同步', (tester) async {
-      final g = OnboardingGateway()..firstSummaryFails = firstSummaryFails;
-      final news = startupNews();
-      final newsController = ownNews(tester, news);
-      final c = own(g, news: newsController);
-      try {
-        final started = c.start();
+        c.updates.setCurrentVersion('0.1.0');
         await mount(tester, c);
-        await started;
-        expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
+        await tester.pump(const Duration(minutes: 31));
+        expect(
+          (g.syncs, news.refreshCalls, pricingRequests, updateRequests),
+          (0, 0, 0, 0),
+        );
         expect(find.text('欢迎使用 Token Lens'), findsOneWidget);
         expect(find.text('application shell'), findsNothing);
         expect(g.scans, [false]);
-        await tester.pump(const Duration(minutes: 31));
-        expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
-        if (firstSummaryFails) {
-          await tester.tap(find.text('只用本地统计，不刷 AI 热点'));
-          await tester.pumpAndSettle();
-        }
+        final checkbox = find.ancestor(
+          of: find.text('只用本地统计，不刷 AI 热点'),
+          matching: find.byType(LensCheckbox),
+        );
+        expect(tester.widget<LensCheckbox>(checkbox).value, !localOnly);
+        await tester.tap(checkbox);
+        await tester.pumpAndSettle();
         await click(tester, '开始统计');
         expect(
           (g.startupSyncs, g.syncs, news.refreshCalls),
-          (0, 1, firstSummaryFails ? 0 : 1),
+          (0, 1, localOnly ? 0 : 1),
         );
+        expect((pricingRequests, updateRequests), (0, 0));
         expect(find.text('统计好了'), findsOneWidget);
+        expect(c.preferences.onboarded, isFalse);
+        await click(tester, '去看看');
+        expect(find.text('application shell'), findsOneWidget);
+        expect(c.preferences.onboarded, isTrue);
+        expect(c.preferences.newsEnabled, !localOnly);
+        await tester.pump(const Duration(seconds: 10));
+        expect(pricingRequests, 1);
+        await c.pricingUpdates.check();
+        expect(pricingRequests, 2);
+        await tester.pump(const Duration(hours: 1));
+        expect(updateRequests, 1);
       } finally {
         await Future.wait([c.shutdown(), newsController.shutdown()]);
       }
     });
   }
-  testWidgets('等待首次摘要时关闭，迟到的非空结果不启动同步或新闻', (tester) async {
-    final barrier = Completer<void>();
+  testWidgets('等待总览时关闭，迟到的非空结果不启动同步或新闻', (tester) async {
     final g = OnboardingGateway()
       ..empty = false
-      ..firstSummaryBarrier = barrier;
+      ..readBarrier = Completer<void>();
     final news = startupNews();
     final c = own(g, news: ownNews(tester, news));
     final started = c.start();
     await mount(tester, c);
-    expect(find.byKey(const Key('onboarding-loading')), findsOneWidget);
-    expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
+    expect(find.text('欢迎使用 Token Lens'), findsOneWidget);
     final closed = c.shutdown();
-    barrier.complete();
     await started;
     await closed;
     await tester.pump(const Duration(minutes: 31));
     expect((g.startupSyncs, g.syncs, news.refreshCalls), (0, 0, 0));
-    expect(g.scans, isEmpty);
-    expect(find.byKey(const Key('onboarding-loading')), findsOneWidget);
   });
   for (final dark in [false, true]) {
-    testWidgets('gate 首次读取中主题背景且两页均不闪出 dark=$dark', (tester) async {
-      final barrier = Completer<void>();
-      final g = OnboardingGateway()..readBarrier = barrier;
-      await mount(tester, own(g), dark: dark);
+    testWidgets('gate 首帧使用主题背景且两页均不闪出 dark=$dark', (tester) async {
+      final g = OnboardingGateway();
+      await mount(tester, own(g), dark: dark, settle: false);
       expect(find.text('application shell'), findsNothing);
       expect(find.text('欢迎使用 Token Lens'), findsNothing);
       expect(find.byType(ColoredBox), findsWidgets);
@@ -538,7 +552,6 @@ void main() {
             .color,
         LensPalette(dark)['surface-0'],
       );
-      barrier.complete();
       await tester.pumpAndSettle();
       expect(find.text('欢迎使用 Token Lens'), findsOneWidget);
     });
@@ -576,6 +589,75 @@ void main() {
     expect(find.descendant(of: tile, matching: find.text('A')), findsNothing);
   });
 
+  for (final scenario in ['有记录', '零记录', '摘要读取失败']) {
+    testWidgets('零工具：$scenario', (tester) async {
+      final g = OnboardingGateway()
+        ..found = []
+        ..empty = scenario == '零记录';
+      final news = startupNews();
+      final newsController = ownNews(tester, news);
+      var pricingRequests = 0, updateRequests = 0;
+      final c = StatsController(
+        g,
+        news: newsController,
+        pricingRequest: (_, _, _) async {
+          pricingRequests++;
+          return const UpdateResponse(503, '');
+        },
+        updateRequest: (_, _, _) async {
+          updateRequests++;
+          return const UpdateResponse(404, '');
+        },
+      );
+      addTearDown(c.dispose);
+      try {
+        await c.start();
+        c.updates.setCurrentVersion('0.1.0');
+        final beforeMount = g.requests.length;
+        g.readBarrier = Completer<void>();
+        if (scenario == '摘要读取失败') g.failingResource = 'breakdownTotals:source';
+        await mount(tester, c);
+        expect(find.text('重新检测'), findsOneWidget);
+        expect(find.text('开始统计'), findsNothing);
+        g.readBarrier!.complete();
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(minutes: 31));
+        expect(
+          (g.syncs, news.refreshCalls, pricingRequests, updateRequests),
+          (0, 0, 0, 0),
+        );
+        expect(c.preferences.onboarded, isFalse);
+        if (scenario == '有记录') {
+          expect(find.text('开始统计'), findsOneWidget);
+          final checkbox = find.widgetWithText(LensCheckbox, '只用本地统计，不刷 AI 热点');
+          expect(tester.widget<LensCheckbox>(checkbox).value, isFalse);
+          await tester.tap(checkbox);
+          await tester.pumpAndSettle();
+          await click(tester, '开始统计');
+          expect((g.syncs, news.refreshCalls), (1, 0));
+          expect(find.text('统计好了'), findsOneWidget);
+          expect(c.preferences.onboarded, isFalse);
+          await click(tester, '去看看');
+          expect(find.text('application shell'), findsOneWidget);
+          expect(c.preferences.onboarded, isTrue);
+          expect(c.preferences.newsEnabled, isFalse);
+        } else {
+          expect(find.text('重新检测'), findsOneWidget);
+          expect(find.text('开始统计'), findsNothing);
+          await click(tester, '重新检测');
+          expect(g.scans, [false, true]);
+          expect(g.requests.skip(beforeMount), ['breakdownTotals:source']);
+          expect(
+            (g.syncs, news.refreshCalls, pricingRequests, updateRequests),
+            (0, 0, 0, 0),
+          );
+        }
+      } finally {
+        await Future.wait([c.shutdown(), newsController.shutdown()]);
+      }
+    });
+  }
+
   testWidgets('找到 0 个工具，重新检测 fresh=true，失败可重试', (tester) async {
     final g = OnboardingGateway()..found = [];
     await mount(tester, own(g));
@@ -611,7 +693,7 @@ void main() {
     expect(g.summaries.length, count + 2); // controller current/previous only
     expect(find.text('统计好了'), findsOneWidget);
   });
-  testWidgets('首次引导只判定一次，点击开始后同步并启用定时器', (tester) async {
+  testWidgets('首次引导不查全量摘要，点击开始后同步并启用定时器', (tester) async {
     final g = OnboardingGateway()..syncBarrier = Completer<void>();
     final c = own(g);
     unawaited(c.start());
@@ -621,7 +703,7 @@ void main() {
       expect(g.syncs, 0);
       expect(
         g.summaries.where((filter) => filter.from == null && filter.to == null),
-        hasLength(1),
+        isEmpty,
       );
       await tester.pump(const Duration(minutes: 6));
       expect(g.syncs, 0);
@@ -717,7 +799,7 @@ void main() {
       () => Directory.systemTemp.createTemp('onboarding-preferences-'),
     ))!;
     final store = PreferencesStore(directory);
-    final first = OnboardingGateway();
+    final first = OnboardingGateway()..empty = false;
     final c = own(first, store: store);
     await c.start();
     await mount(tester, c);
@@ -734,6 +816,7 @@ void main() {
     expect(find.text('application shell'), findsOneWidget);
     final saved = await tester.runAsync(store.read);
     expect(saved!.onboarded, true);
+    expect(saved.newsEnabled, isTrue);
     await tester.pumpWidget(const SizedBox());
     final g = OnboardingGateway();
     await mount(tester, own(g, preferences: saved));

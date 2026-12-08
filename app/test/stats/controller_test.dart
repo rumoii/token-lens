@@ -382,32 +382,21 @@ void main() {
     expect(fake.closes, 1);
     controller.dispose();
   });
-  testWidgets('未引导但账本已有记录时启动和定时同步', (tester) async {
-    final fake = FakeStatsGateway();
-    final controller = StatsController(fake, clock: () => demoNow);
-    addTearDown(controller.dispose);
-    try {
-      await controller.start();
-      expect(fake.syncs, 1);
-      await tester.pump(const Duration(minutes: 5));
-      expect(fake.syncs, 2);
-    } finally {
-      await controller.shutdown();
-    }
-  });
-  testWidgets('未引导的空账本启动后不自动同步', (tester) async {
-    final fake = FakeStatsGateway()..empty = true;
-    final controller = StatsController(fake, clock: () => demoNow);
-    addTearDown(controller.dispose);
-    try {
-      await controller.start();
-      expect(fake.syncs, 0);
-      await tester.pump(const Duration(minutes: 6));
-      expect(fake.syncs, 0);
-    } finally {
-      await controller.shutdown();
-    }
-  });
+  for (final empty in [true, false]) {
+    testWidgets('未完成引导时不启动同步或定时同步 empty=$empty', (tester) async {
+      final fake = FakeStatsGateway()..empty = empty;
+      final controller = StatsController(fake, clock: () => demoNow);
+      addTearDown(controller.dispose);
+      try {
+        await controller.start();
+        expect(fake.syncs, 0);
+        await tester.pump(const Duration(minutes: 6));
+        expect(fake.syncs, 0);
+      } finally {
+        await controller.shutdown();
+      }
+    });
+  }
   test('同步去重和错误保留', () async {
     final fake = FakeStatsGateway()..syncBarrier = Completer<void>();
     final controller = StatsController(fake, clock: () => demoNow);

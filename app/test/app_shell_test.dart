@@ -8,6 +8,7 @@ import 'package:token_lens_app/smooth_wheel.dart';
 import 'package:token_lens_app/startup_failure.dart';
 import 'package:token_lens_app/startup_failure_page.dart';
 import 'package:token_lens_app/stats/home_page.dart';
+import 'package:token_lens_app/stats/preferences.dart';
 import 'package:token_lens_app/stats/theme/palette.dart';
 import 'package:token_lens_app/stats/widgets/primitives.dart';
 import 'package:token_lens_app/stats_controller.dart';
@@ -28,6 +29,7 @@ void main() {
       final newsController = NewsController(gateway);
       final statsController = StatsController(
         FakeStatsGateway(),
+        preferences: const UiPreferences(onboarded: true),
         clock: () => demoNow,
       );
       addTearDown(newsController.dispose);
@@ -110,6 +112,7 @@ void main() {
     );
     final statsController = StatsController(
       FakeStatsGateway(),
+      preferences: const UiPreferences(onboarded: true),
       clock: () => demoNow,
     );
     addTearDown(newsController.dispose);

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:token_lens_app/app_shell.dart';
 import 'package:token_lens_app/smooth_wheel.dart';
 import 'package:token_lens_app/stats/home_page.dart';
+import 'package:token_lens_app/stats/preferences.dart';
 import 'package:token_lens_app/stats/stats_page.dart';
 import 'package:token_lens_app/stats/theme/palette.dart';
 import 'package:token_lens_app/stats_controller.dart';
@@ -25,6 +26,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final controller = StatsController(
       gateway ?? FakeStatsGateway(),
+      preferences: const UiPreferences(onboarded: true),
       clock: () => demoNow,
     );
     addTearDown(controller.dispose);
@@ -189,6 +191,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final controller = StatsController(
         FakeStatsGateway(),
+        preferences: const UiPreferences(onboarded: true),
         clock: () => demoNow,
       );
       addTearDown(controller.dispose);

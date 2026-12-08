@@ -227,7 +227,7 @@ void main() {
         FakeStatsGateway(),
         clock: () => demoNow,
         preferences: UiPreferences.decode(
-          '{"currency":"CNY","rates":{"USD":1,"CNY":10}}',
+          '{"onboarded":true,"currency":"CNY","rates":{"USD":1,"CNY":10}}',
         ),
       );
       addTearDown(c.dispose);
@@ -244,7 +244,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('¥10.40'), findsWidgets);
       await c.setPreferences(
-        UiPreferences.decode('{"currency":"CNY","rates":{"USD":1,"CNY":20}}'),
+        UiPreferences.decode(
+          '{"onboarded":true,"currency":"CNY","rates":{"USD":1,"CNY":20}}',
+        ),
       );
       await tester.pumpAndSettle();
       expect(find.text('¥20.80'), findsWidgets);
@@ -257,7 +259,11 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    final c = StatsController(FakeStatsGateway(), clock: () => demoNow);
+    final c = StatsController(
+      FakeStatsGateway(),
+      clock: () => demoNow,
+      preferences: const UiPreferences(onboarded: true),
+    );
     addTearDown(c.dispose);
     await c.load();
     final opened = <Uri>[];

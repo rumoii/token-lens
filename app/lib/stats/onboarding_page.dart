@@ -52,6 +52,7 @@ class _OnboardingPage extends StatefulWidget {
 
 class _OnboardingPageState extends State<_OnboardingPage> {
   late final discovery = LensResource<StatsDiscovery>(changed);
+  late final ledgerTotals = LensResource<StatsBreakdownTotals>(changed);
   late final completed = LensResource<StatsSummary>(changed);
   late final completedTools = LensResource<StatsBreakdown>(changed);
   OnboardingStep step = OnboardingStep.discover;
@@ -73,6 +74,10 @@ class _OnboardingPageState extends State<_OnboardingPage> {
     super.initState();
     c.addListener(observe);
     discovery.read('discovery', () => c.gateway.discovery(fresh: fresh));
+    ledgerTotals.read(
+      'ledger',
+      () => c.gateway.breakdownTotals('source', const StatsFilter()),
+    );
   }
 
   void observe() {
@@ -136,6 +141,7 @@ class _OnboardingPageState extends State<_OnboardingPage> {
     elapsed.stop();
     c.removeListener(observe);
     discovery.dispose();
+    ledgerTotals.dispose();
     completed.dispose();
     completedTools.dispose();
     super.dispose();
@@ -147,6 +153,7 @@ class _OnboardingPageState extends State<_OnboardingPage> {
     step: step,
     elapsed: elapsed.elapsed,
     discovery: discovery,
+    hasLedgerRecords: (ledgerTotals.data?.totals.recordCount ?? 0) > 0,
     completed: completed,
     completedTools: completedTools,
     onStart: () => unawaited(start()),

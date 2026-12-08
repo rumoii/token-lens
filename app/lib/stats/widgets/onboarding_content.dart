@@ -25,6 +25,7 @@ class OnboardingContent extends StatefulWidget {
     required this.step,
     this.elapsed = Duration.zero,
     required this.discovery,
+    required this.hasLedgerRecords,
     required this.completed,
     required this.completedTools,
     required this.onStart,
@@ -41,6 +42,7 @@ class OnboardingContent extends StatefulWidget {
   final OnboardingStep step;
   final Duration elapsed;
   final LensResource<StatsDiscovery> discovery;
+  final bool hasLedgerRecords;
   final LensResource<StatsSummary> completed;
   final LensResource<StatsBreakdown> completedTools;
   final VoidCallback onStart, onRescan, onEnter;
@@ -839,7 +841,10 @@ class _OnboardingContentState extends State<OnboardingContent> {
                         const SizedBox(height: 12),
                       ],
                       Center(
-                        child: found.isEmpty && !counting
+                        child:
+                            found.isEmpty &&
+                                !widget.hasLedgerRecords &&
+                                !counting
                             ? action(
                                 context.strings.scanAgain,
                                 widget.discovery.loading

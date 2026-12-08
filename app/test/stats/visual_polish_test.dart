@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:token_lens_app/stats/preferences.dart';
 import 'package:token_lens_app/stats/stats_page.dart';
 import 'package:token_lens_app/stats/theme/palette.dart';
 import 'package:token_lens_app/stats/widgets/primitives.dart';
@@ -307,6 +308,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       final controller = StatsController(
         FakeStatsGateway(),
+        preferences: const UiPreferences(onboarded: true),
         clock: () => demoNow,
       );
       addTearDown(controller.dispose);
